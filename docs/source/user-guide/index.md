@@ -34,6 +34,13 @@ Model-based versus interaction-matrix-based reconstruction, and regularisation.
 Influence functions, slope ordering, scaling and actuator masking.
 :::
 
+:::{grid-item-card} {octicon}`crosshairs;1.2em` Registration
+:link: registration
+:link-type: doc
+
+WFS and DM misregistration, the model interaction matrix and its sensitivities.
+:::
+
 :::{grid-item-card} {octicon}`zap;1.2em` GPU acceleration
 :link: gpu
 :link-type: doc

@@ -16,6 +16,8 @@ start with {doc}`../user-guide/concepts` instead.
 | {py:class}`~pyTomoAO.tomographyParametersClass.tomographyParameters`     | Optimisation field of view and source sampling                   |
 | {py:class}`~pyTomoAO.slodar.slodarProfiler`                              | SLODAR turbulence profiling from multi-WFS slopes                |
 | {py:func}`~pyTomoAO.slope_conversion.slope_conversion_matrix`            | Converts external slopes (e.g. SPECULA) to the reconstructor's convention |
+| {py:func}`~pyTomoAO.registration.model_interaction_matrix`               | Synthetic interaction matrix with the WFS and DM registration    |
+| {py:func}`~pyTomoAO.registration.interaction_matrix_sensitivities`       | Its finite-difference derivatives with respect to the registration |
 
 All these classes are re-exported at package level, so either import style works:
 
@@ -59,6 +61,10 @@ Each class gets its own page with every public method and property.
    pyTomoAO.slope_conversion.specula_slope_scale
    pyTomoAO.slodar.pseudo_open_loop_slopes
    pyTomoAO.slodar.slope_noise_covariance
+   pyTomoAO.registration.model_interaction_matrix
+   pyTomoAO.registration.interaction_matrix_sensitivities
+   pyTomoAO.registration.parse_parameter
+   pyTomoAO.registration.wfs_sample_coordinates
 ```
 
 ## Internal computation kernels

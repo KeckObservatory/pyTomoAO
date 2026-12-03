@@ -106,6 +106,7 @@ user-guide/concepts
 user-guide/configuration
 user-guide/reconstruction
 user-guide/fitting
+user-guide/registration
 user-guide/gpu
 user-guide/slodar
 user-guide/logging

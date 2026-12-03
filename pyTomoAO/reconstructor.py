@@ -17,6 +17,10 @@ from pyTomoAO.dm_fitting import fitting
 from pyTomoAO.dmParametersClass import dmParameters
 from pyTomoAO.lgsAsterismParametersClass import lgsAsterismParameters
 from pyTomoAO.lgsWfsParametersClass import lgsWfsParameters
+from pyTomoAO.registration import (
+    interaction_matrix_sensitivities as _interaction_matrix_sensitivities,
+)
+from pyTomoAO.registration import model_interaction_matrix as _model_interaction_matrix
 from pyTomoAO.slope_conversion import slope_conversion_matrix as _slope_conversion_matrix
 from pyTomoAO.tomographyParametersClass import tomographyParameters
 
@@ -1023,6 +1027,62 @@ class tomographicReconstructor:
             self.lgsWfsParams.validLLMap,
             self.lgsAsterismParams.nLGS,
             self.lgsWfsParams.D,
+            **kwargs,
+        )
+
+    # Registration
+    def model_interaction_matrix(self, **kwargs):
+        """Synthetic interaction matrix of this system, with its registration applied.
+
+        Wraps :func:`pyTomoAO.registration.model_interaction_matrix` with this
+        reconstructor's WFS, DM and asterism parameters. Pass the influence-function model
+        used for the fitting step (``stretch_factor``, ``sigma1``, ``sigma2``) if it is not
+        the default, so that the interaction matrix and ``FR`` describe the same DM.
+
+        Parameters
+        ----------
+        **kwargs
+            ``stretch_factor``, ``sigma1``, ``sigma2``, ``w1``, ``w2``, ``block_diagonal``;
+            see :func:`pyTomoAO.registration.model_interaction_matrix`.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(nLGS * 2 * nValidSubap, nAct)``: rows in the order of :attr:`Gamma` (the
+            columns of the model reconstructor), columns in the order of ``FR``'s rows.
+        """
+        return _model_interaction_matrix(
+            self.lgsWfsParams, self.dmParams, self.lgsAsterismParams, **kwargs
+        )
+
+    def interaction_matrix_sensitivities(self, parameters, steps=None, **kwargs):
+        """Finite-difference derivatives of :meth:`model_interaction_matrix`.
+
+        Wraps :func:`pyTomoAO.registration.interaction_matrix_sensitivities`. The
+        parameter objects are perturbed one parameter at a time and restored.
+
+        Parameters
+        ----------
+        parameters : sequence of str
+            E.g. ``["dmShift[0]", "dmShift[1]", "dmRotation", "wfsLensletsRotation[2]",
+            "wfsLensletsOffset[0, 1]", "wfsLensletsMagnification[:, 3]"]``; see
+            :func:`pyTomoAO.registration.parse_parameter`.
+        steps : float, sequence or dict, optional
+            Finite-difference half-steps; defaults per parameter.
+        **kwargs
+            Passed to :meth:`model_interaction_matrix`.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(len(parameters), nLGS * 2 * nValidSubap, nAct)``.
+        """
+        return _interaction_matrix_sensitivities(
+            self.lgsWfsParams,
+            self.dmParams,
+            self.lgsAsterismParams,
+            parameters,
+            steps=steps,
             **kwargs,
         )
 
