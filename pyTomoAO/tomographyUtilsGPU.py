@@ -907,6 +907,7 @@ def _build_reconstructor_model(
     use_float32=False,
     alpha=1,
     noiseCovariance=None,
+    filterLgsTipTilt=False,
 ):
     """
     Build the model-based tomographic reconstructor on the GPU.
@@ -923,6 +924,9 @@ def _build_reconstructor_model(
     noiseCovariance : float or array_like, optional
         Slope noise covariance used instead of ``alpha * mean(diag(Css)) * I``; see the CPU
         ``_noise_covariance_matrix`` for the accepted forms and units.
+    filterLgsTipTilt : bool, optional
+        Make the reconstructor blind to each sensor's tip and tilt (default False); see the
+        CPU ``_filter_tip_tilt``. ``Cnz`` is returned without the (infinite) tilt term.
 
     Returns
     -------
@@ -1003,7 +1007,20 @@ def _build_reconstructor_model(
 
         # Solve rather than forming the inverse and multiplying; see the CPU kernel's
         # _solve_spd_from_right for the identity used here.
-        RecStatSA = cp.linalg.solve(GammaCxxGammaT_reg, (Cox @ Gamma.T).T).T
+        if filterLgsTipTilt:
+            from pyTomoAO.tomographyUtilsCPU import _filter_tip_tilt, _lgs_tip_tilt_vectors
+
+            T = cp.asarray(
+                _lgs_tip_tilt_vectors(Gamma.shape[0], lgsAsterismParams.nLGS), dtype=dtype
+            )
+            B = Cox @ Gamma.T
+            # One solve for both right-hand sides: B A^-1 and T^T A^-1.
+            BA = cp.linalg.solve(GammaCxxGammaT_reg, cp.vstack([B, T.T]).T).T
+            RecStatSA = _filter_tip_tilt(
+                BA[: B.shape[0]], BA[B.shape[0] :], T, solve=cp.linalg.solve
+            )
+        else:
+            RecStatSA = cp.linalg.solve(GammaCxxGammaT_reg, (Cox @ Gamma.T).T).T
 
         # LGS WFS subapertures diameter
         d = lgsWfsParams.DSupport / lgsWfsParams.validLLMapSupport.shape[0]

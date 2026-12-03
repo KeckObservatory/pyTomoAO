@@ -170,6 +170,30 @@ SLODAR's zero-offset noise fit (`slodarResult.noise_covariance`) is not a good s
 on a physical Shack–Hartmann it absorbs model mismatch and can overestimate the noise
 several times. See {doc}`slodar` for this and the low-flux centroid-gain caveat.
 
+### Ignoring LGS tip/tilt
+
+An LGS WFS does not measure the atmospheric tip/tilt: the uplink path adds its own jitter,
+and an uplink tip/tilt loop (a fast steering mirror on the launch telescope) usually drives
+the measured tilt to zero. Leaving that tilt in the MMSE estimate costs a lot: in a 4-LGS
+comparison with MAOS (physical-optics slopes, uplink loop on), the on-axis residual was
+452 nm with the tilt used and 135 nm with it ignored through a large `beta T T^T` noise
+term. `filterLgsTipTilt=True` makes the model-based reconstructor blind to each LGS WFS's
+tip and tilt:
+
+```python
+R = reconstructor.build_reconstructor(noiseCovariance=Cn, filterLgsTipTilt=True)
+```
+
+It is the limit `beta -> inf` of treating each WFS's tilt as noise of variance `beta`, i.e. of
+adding `beta T T^T` to the noise covariance, where `T` holds one x and one y tilt vector per
+WFS (1 on that WFS's x, respectively y, slopes). The limit is computed exactly with the
+Woodbury identity, `R = B A^-1 - (B A^-1 T) (T^T A^-1 T)^-1 T^T A^-1` with
+`A = Css + Cn`, so `RecStatSA @ T = 0` to rounding, there is no `beta` to tune and no
+conditioning penalty in single precision. It works with `alpha` or `noiseCovariance`;
+`CnZ` keeps the noise covariance without the tilt term. Global tip/tilt must then come from
+a natural-guide-star sensor; the tomographic estimate carries none that the LGS could
+measure.
+
 ## Precision
 
 `use_float32=True` halves memory use and is typically faster on GPUs whose double-precision

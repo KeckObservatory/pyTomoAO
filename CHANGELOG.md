@@ -55,6 +55,12 @@ to 2.1.0.
   polygon starting on +x (e.g. MAOS's square on the diagonals, `[-135, 135, -45, 45]`).
   Absent or `null`, the stars stay at `i * 360 / nLGS` and the directions are bit-identical
   to 2.1.0.
+- **`build_reconstructor(filterLgsTipTilt=True)`**: a model-based reconstructor blind to
+  the tip and tilt of every LGS WFS, which LGS sensors do not measure (uplink jitter, uplink
+  tip/tilt loop). Exact limit of adding `beta T T^T` (per-WFS tilt vectors) to the noise
+  covariance as `beta -> inf`, computed with the Woodbury identity in the same
+  factorisation, so `RecStatSA @ T = 0` with no `beta` to choose. Both backends; the default
+  (False) leaves the reconstructor bit-identical.
 
 ### Changed
 
@@ -82,9 +88,9 @@ to 2.1.0.
 
 ### Tests
 
-- `tests/test_wfs_registration.py`, `tests/test_dm_registration.py` and
-  `tests/test_registration.py`, on small synthetic configurations (`make_small_config`
-  and `write_config` fixtures in `conftest.py`).
+- `tests/test_wfs_registration.py`, `tests/test_dm_registration.py`,
+  `tests/test_registration.py` and `tests/test_tip_tilt_filter.py`, on small synthetic
+  configurations (`make_small_config` and `write_config` fixtures in `conftest.py`).
 - A `gpu_kernels_on_numpy` fixture loads `tomographyUtilsGPU` against a NumPy stand-in for
   CuPy, so the GPU module's geometry and reconstructor algebra are checked against the CPU
   kernels on machines without CUDA. The CUDA kernels themselves are not exercised.

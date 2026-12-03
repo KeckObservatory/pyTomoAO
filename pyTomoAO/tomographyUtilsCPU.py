@@ -901,8 +901,54 @@ def _noise_covariance_matrix(noiseCovariance, nSlopes, nGS):
     return 0.5 * (c + c.T)
 
 
+def _lgs_tip_tilt_vectors(nSlopes, nGS):
+    """Per-sensor x and y tilt vectors of the stacked slope vector.
+
+    Parameters
+    ----------
+    nSlopes : int
+        Total number of slopes; ``nGS`` equal blocks, each all x slopes then all y slopes
+        (the row order of the block-diagonal ``Gamma``).
+    nGS : int
+        Number of sensors.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``T`` of shape ``(nSlopes, 2 * nGS)``: column ``2k`` is 1 on the x slopes of sensor
+        ``k`` and 0 elsewhere, column ``2k + 1`` the same for its y slopes.
+    """
+    if nGS < 1 or nSlopes % (2 * nGS):
+        raise ValueError(f"{nSlopes} slopes cannot be split into {nGS} x/y sensor blocks")
+    n = nSlopes // nGS
+    T = np.zeros((nSlopes, 2 * nGS))
+    for k in range(nGS):
+        T[k * n : k * n + n // 2, 2 * k] = 1.0
+        T[k * n + n // 2 : (k + 1) * n, 2 * k + 1] = 1.0
+    return T
+
+
+def _filter_tip_tilt(R, TA, T, solve=np.linalg.solve):
+    """Make an MMSE reconstructor blind to the tilt vectors ``T``.
+
+    With ``R = B A^-1`` and ``TA = T^T A^-1`` (``A`` the regularised slope covariance),
+    returns ``R - (R T) (T^T A^-1 T)^-1 T^T A^-1``, which is ``B (A + beta T T^T)^-1`` in
+    the limit ``beta -> inf`` (Woodbury identity): the estimate the reconstructor makes when
+    each sensor's tip and tilt are noise of unbounded variance. The result annihilates the
+    tilt vectors exactly (``R_out @ T = 0``) and needs no ``beta``, so it stays well
+    conditioned in single precision. ``solve`` lets the GPU module pass ``cupy.linalg.solve``.
+    """
+    return R - (R @ T) @ solve(TA @ T, TA)
+
+
 def _build_reconstructor_model(
-    tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, alpha=1, noiseCovariance=None
+    tomoParams,
+    lgsWfsParams,
+    atmParams,
+    lgsAsterismParams,
+    alpha=1,
+    noiseCovariance=None,
+    filterLgsTipTilt=False,
 ):
     """
     Build the model-based tomographic reconstructor on the CPU.
@@ -917,6 +963,9 @@ def _build_reconstructor_model(
     noiseCovariance : float or array_like, optional
         Slope noise covariance used instead of ``alpha * mean(diag(Css)) * I``; see
         :func:`_noise_covariance_matrix` for the accepted forms and units.
+    filterLgsTipTilt : bool, optional
+        Make the reconstructor blind to each sensor's tip and tilt (default False); see
+        :func:`_filter_tip_tilt`. ``Cnz`` is returned without the (infinite) tilt term.
 
     Returns
     -------
@@ -957,7 +1006,14 @@ def _build_reconstructor_model(
     else:
         CnZ = _noise_covariance_matrix(noiseCovariance, Gamma.shape[0], lgsAsterismParams.nLGS)
 
-    RecStatSA = _solve_spd_from_right(Cox @ Gamma.T, Css + CnZ)
+    if filterLgsTipTilt:
+        # One factorisation for both right-hand sides: B A^-1 and T^T A^-1.
+        T = _lgs_tip_tilt_vectors(Gamma.shape[0], lgsAsterismParams.nLGS)
+        B = np.asarray(Cox @ Gamma.T)
+        BA = _solve_spd_from_right(np.vstack([B, T.T]), Css + CnZ)
+        RecStatSA = _filter_tip_tilt(BA[: B.shape[0]], BA[B.shape[0] :], T)
+    else:
+        RecStatSA = _solve_spd_from_right(Cox @ Gamma.T, Css + CnZ)
 
     # LGS WFS subapertures diameter
     d = lgsWfsParams.DSupport / lgsWfsParams.validLLMapSupport.shape[0]

@@ -612,6 +612,7 @@ class tomographicReconstructor:
         use_float32=False,  # noqa: ARG002
         alpha=10,
         noiseCovariance=None,
+        filterLgsTipTilt=False,
     ):
         # NOTE: use_float32 is currently not forwarded. The GPU kernels are always
         # called with use_float32=True and the CPU kernels with their default. See
@@ -643,6 +644,16 @@ class tomographicReconstructor:
             pseudo-open-loop slopes and convert with
             :func:`pyTomoAO.slodar.slope_noise_covariance` (``reconstructor=self``);
             SLODAR's zero-offset noise fit can overestimate the noise on real sensors.
+        filterLgsTipTilt : bool, optional
+            Model-based reconstructor only: make the reconstructor blind to the tip and tilt
+            of every LGS WFS (default False). LGS tilt is unknown (uplink jitter, and the
+            uplink tip/tilt loop removes it from the slopes), so it should carry no weight in
+            the estimate. Mathematically this is the limit ``beta -> inf`` of adding
+            ``beta T T^T`` to the noise covariance, ``T`` holding each WFS's x and y tilt
+            vectors (1 on its x, respectively y, slopes); it is computed exactly with the
+            Woodbury identity, so ``RecStatSA @ T = 0`` and no ``beta`` has to be chosen.
+            ``CnZ`` keeps the noise covariance without that term. Applies with either
+            ``alpha`` or ``noiseCovariance``.
 
         Returns
         -------
@@ -670,6 +681,7 @@ class tomographicReconstructor:
                     self.lgsAsterismParams,
                     alpha=alpha,
                     noiseCovariance=noiseCovariance,
+                    filterLgsTipTilt=filterLgsTipTilt,
                     **precision,
                 )
             )
@@ -687,6 +699,10 @@ class tomographicReconstructor:
             if noiseCovariance is not None:
                 raise ValueError(
                     "noiseCovariance is only supported by the model-based reconstructor"
+                )
+            if filterLgsTipTilt:
+                raise ValueError(
+                    "filterLgsTipTilt is only supported by the model-based reconstructor"
                 )
             logger.info("\n-->> Computing IM based reconstructor <<--")
             # load IM
