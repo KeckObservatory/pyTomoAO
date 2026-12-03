@@ -15,8 +15,7 @@ class lgsWfsParameters:
     - Lenslet array configuration
     - Field stop parameters
     - Valid actuator/lenslet maps
-    - Per-WFS registration of the lenslet array on the pupil (rotation, offset,
-      magnification)
+    - Per-WFS registration of the lenslets on the pupil (rotation, offset, magnification)
 
     Notes
     -----

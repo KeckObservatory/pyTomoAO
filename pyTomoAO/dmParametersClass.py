@@ -11,8 +11,8 @@ class dmParameters:
     - Mirror heights and actuator spacing
     - Cross-coupling coefficients
     - Actuator counts and validity maps
-    - Registration of the actuators on the pupil (shift, rotation, magnification) and,
-      optionally, an explicit actuator layout instead of the square grid
+    - Registration of the actuators on the pupil (shift, rotation, magnification)
+    - Optionally, an explicit actuator layout instead of the square grid
 
     Notes
     -----
