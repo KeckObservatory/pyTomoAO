@@ -15,7 +15,8 @@ class lgsWfsParameters:
     - Lenslet array configuration
     - Field stop parameters
     - Valid actuator/lenslet maps
-    - Per-WFS registration of the lenslet array on the pupil (rotation, offset)
+    - Per-WFS registration of the lenslet array on the pupil (rotation, offset,
+      magnification)
 
     Notes
     -----
@@ -27,13 +28,15 @@ class lgsWfsParameters:
 
     .. math::
 
-        \\mathbf{p}_{pupil} = R(\\theta_k)\\, \\mathbf{p} - \\mathbf{o}_k\\, D_{Support},
+        \\mathbf{p}_{pupil} = R(\\theta_k)\\, M_k\\, \\mathbf{p}
+                              - \\mathbf{o}_k\\, D_{Support},
 
-    i.e. **rotate, then shift**, where ``R`` is the counter-clockwise rotation by
-    :attr:`wfsLensletsRotation` (``x' = x cos - y sin``, ``y' = x sin + y cos``) about the
-    pupil centre and ``o_k`` the column of :attr:`wfsLensletsOffset`. The gradient stencil
-    travels with the points, so the slopes of WFS ``k`` are measured along its own rotated
-    lenslet axes.
+    i.e. **scale, then rotate, then shift**, where ``M_k = diag(mx_k, my_k)`` is
+    :attr:`wfsLensletsMagnification`, ``R`` the counter-clockwise rotation by
+    :attr:`wfsLensletsRotation` (``x' = x cos - y sin``, ``y' = x sin + y cos``) and
+    ``o_k`` the column of :attr:`wfsLensletsOffset`. Scaling and rotation are about the
+    pupil centre. The gradient stencil travels with the points, so the slopes of WFS ``k``
+    are measured along its own rotated lenslet axes and over its magnified subapertures.
     """
 
     def __init__(self, config: dict, lgsAsterism_params: lgsAsterismParameters):
@@ -43,7 +46,7 @@ class lgsWfsParameters:
         Args:
             config: Dictionary containing "lgs_wfs_parameters" key with subkeys:
                     D, nLenslet, nPx, fieldStopSize, nLGS, validLLMap, and optionally
-                    wfsLensletsRotation, wfsLensletsOffset
+                    wfsLensletsRotation, wfsLensletsOffset, wfsLensletsMagnification
         """
         self._config = config["lgs_wfs_parameters"]
         self._lgsAsterism_params = lgsAsterism_params
@@ -54,6 +57,7 @@ class lgsWfsParameters:
         # Initialize default values for arrays before they're set properly
         self._wfsLensletsRotation = np.zeros(self._nLGS, dtype=float)
         self._wfsLensletsOffset = np.zeros((2, self._nLGS), dtype=float)
+        self._wfsLensletsMagnification = np.ones((2, self._nLGS), dtype=float)
 
         self._initialize_properties()
 
@@ -70,6 +74,7 @@ class lgsWfsParameters:
         self.wfsLensletsOffset = params.get(
             "wfsLensletsOffset", np.zeros((2, self._nLGS), dtype=float)
         )
+        self.wfsLensletsMagnification = params.get("wfsLensletsMagnification")
 
     # === Core Telescope Properties ===
     @property
@@ -166,6 +171,15 @@ class lgsWfsParameters:
             else:
                 # Truncate to the new length
                 self._wfsLensletsOffset = self._wfsLensletsOffset[:, :value]
+
+            # Update the magnification array. New sensors are padded with 1 (no
+            # magnification), not 0, which would collapse their grid onto the pupil centre.
+            if value > old_value:
+                new_magnification = np.ones((2, value), dtype=float)
+                new_magnification[:, :old_value] = self._wfsLensletsMagnification[:, :old_value]
+                self._wfsLensletsMagnification = new_magnification
+            else:
+                self._wfsLensletsMagnification = self._wfsLensletsMagnification[:, :value]
         else:
             self._nLGS = value
 
@@ -243,7 +257,8 @@ class lgsWfsParameters:
         Positive angles turn the lenslet grid counter-clockwise in the pupil frame (``x``
         along the columns, ``y`` along the rows, i.e. as displayed with
         ``origin="lower"``): ``x' = x cos - y sin``, ``y' = x sin + y cos``. The rotation
-        is about the pupil centre and is applied before the offset; see the class notes.
+        is about the pupil centre and is applied after the magnification and before the
+        offset; see the class notes.
         """
         return self._wfsLensletsRotation
 
@@ -272,7 +287,7 @@ class lgsWfsParameters:
         Sign: the WFS sample points are placed at ``p - offset * DSupport``, so a positive
         offset moves the lenslet grid as projected on the pupil towards ``-x`` / ``-y``
         (equivalently, the pupil moves towards ``+x`` / ``+y`` on the lenslet array). The
-        offset is applied last, in the pupil frame, after the rotation.
+        offset is applied last, in the pupil frame, after magnification and rotation.
         """
         return self._wfsLensletsOffset
 
@@ -288,6 +303,51 @@ class lgsWfsParameters:
                 f"wfsLensletsOffset length ({arr.shape[1]}) must match nLGS ({self.nLGS})"
             )
         self._wfsLensletsOffset = arr
+
+    @property
+    def wfsLensletsMagnification(self) -> np.ndarray:
+        """Magnification of each WFS lenslet array on the pupil, shape ``(2, nLGS)``.
+
+        Row 0 scales ``x`` and row 1 scales ``y``, in the WFS's own lenslet frame (before
+        its rotation), about the pupil centre. A value ``m > 1`` means each lenslet sees a
+        larger patch of the pupil: the subaperture positions *and* their size, hence the
+        gradient averaging length, scale together by ``m``. Default 1 (no magnification).
+
+        The setter accepts ``None`` (all ones), ``nLGS`` values (isotropic, the same factor
+        on both axes) or a ``(2, nLGS)`` array ``[[mx...], [my...]]`` (anamorphic). The
+        getter always returns the ``(2, nLGS)`` form. Values must be finite and positive.
+
+        Slopes stay in the gradient operator's units (phase difference across one
+        subaperture), which is what a Shack-Hartmann measures in detector pixels whatever
+        the pupil magnification; see the user guide for slopes given as on-sky angles.
+        """
+        return self._wfsLensletsMagnification
+
+    @wfsLensletsMagnification.setter
+    def wfsLensletsMagnification(self, value):
+        if value is None:
+            value = np.ones((2, self.nLGS), dtype=float)
+        try:
+            arr = np.array(value, dtype=float)
+        except (TypeError, ValueError):
+            raise ValueError("wfsLensletsMagnification must be numeric") from None
+        if arr.ndim == 1:
+            if len(arr) != self.nLGS:
+                raise ValueError(
+                    f"wfsLensletsMagnification length ({len(arr)}) must match nLGS ({self.nLGS})"
+                )
+            arr = np.vstack([arr, arr])
+        elif arr.ndim == 2:
+            if arr.shape != (2, self.nLGS):
+                raise ValueError(
+                    f"wfsLensletsMagnification shape {arr.shape} must be (2, nLGS) = "
+                    f"(2, {self.nLGS})"
+                )
+        else:
+            raise ValueError("wfsLensletsMagnification must be a 1D (nLGS,) or 2D (2, nLGS) array")
+        if not np.all(np.isfinite(arr)) or np.any(arr <= 0):
+            raise ValueError("wfsLensletsMagnification values must be finite and positive")
+        self._wfsLensletsMagnification = arr
 
     def __str__(self):
         """Human-readable string representation with new properties"""
@@ -313,7 +373,10 @@ class lgsWfsParameters:
             f"       {self.wfsLensletsOffset[0, :]}\n"
             f"       {self.wfsLensletsOffset[1, :]}\n"
             f"       = {self.wfsLensletsOffset[0, :] * support_shape[0]}\n"
-            f"         {self.wfsLensletsOffset[1, :] * support_shape[0]} subap"
+            f"         {self.wfsLensletsOffset[1, :] * support_shape[0]} subap\n"
+            f"  - WFS Lenslets Magnification (x, y): \n"
+            f"       {self.wfsLensletsMagnification[0, :]}\n"
+            f"       {self.wfsLensletsMagnification[1, :]}"
             "\nValidation Maps:"
             "\n  - Valid Lenslet Map:"
             f"\n    Valid Elements: {self.nValidSubap}/{ll_total} "

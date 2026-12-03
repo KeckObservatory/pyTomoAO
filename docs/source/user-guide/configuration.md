@@ -148,6 +148,32 @@ The Shack–Hartmann geometry, shared by all guide stars.
   pupil, towards −x/−y (the pupil moves towards +x/+y on the lenslets). The offset is
   applied after the rotation, in the pupil frame.
 
+`wfsLensletsMagnification` (`nLGS` or 2 × `nLGS` list of float, optional)
+: Per-WFS magnification of the lenslet array as projected on the pupil. Defaults to ones.
+  `nLGS` values scale both axes alike; `[[mx...], [my...]]` scales the lenslet `x` and `y`
+  axes separately (anamorphic). The factor applies about the pupil centre, to the
+  subaperture positions *and* sizes together, so the gradient averaging length scales with
+  it: `m > 1` means each lenslet sees a larger patch of pupil. Values must be positive. The
+  stored value is always the 2 × `nLGS` form.
+
+:::{admonition} Registration order and slope units
+:class: note
+
+For each WFS the phase sample points of the nominal, centred lenslet grid `p` are placed on
+the pupil at `R(θ) · diag(mx, my) · p − offset × DSupport`: **scale** in the lenslet frame,
+**rotate** about the pupil centre, then **shift** in the pupil frame. Pupil coordinates are
+those of `tomographicReconstructor.grid_coordinates()`.
+
+Slopes remain in the gradient operator's units — the phase difference across one
+subaperture — whatever the registration. That is what a Shack–Hartmann measures in
+detector pixels (the spot shift times lenslet pitch over focal length), independently of
+the pupil magnification, so no extra factor is needed for pixel slopes. If your slopes are
+on-sky angles of arrival, they are averaged over a subaperture of size `m·d`, not the
+nominal `d = D / nLenslet`: multiply them by `m·d` when converting to the gradient
+operator's units (`slope_conversion_matrix` assumes the nominal `d`), and likewise use
+`m·d` in the noise variance `(2π d σ / λ)²`.
+:::
+
 :::{note}
 Some example configurations also carry an `nLGS` key inside `lgs_wfs_parameters`. It is
 ignored — the guide star count always comes from `lgs_asterism.nLGS` so that the two
@@ -167,6 +193,7 @@ lgs_wfs_parameters:
   wfsLensletsOffset:
     - [0, 0, 0, 0]     # x offsets
     - [0, 0, 0, 0]     # y offsets
+  wfsLensletsMagnification: [1, 1, 1, 1]   # or [[mx...], [my...]]
 ```
 
 ## `dm_parameters`

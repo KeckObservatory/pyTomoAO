@@ -6,6 +6,9 @@ import numpy as np
 from scipy.sparse import block_diag
 from scipy.special import gamma
 
+# Host-side parameter handling shared with the CPU kernels, so the two cannot drift apart.
+from pyTomoAO.tomographyUtilsCPU import _wfs_magnification
+
 # from test_auto import sparseGradientMatrixAmplitudeWeighted
 
 # Pre-computed gamma values, to full double precision. The series expansion below
@@ -376,13 +379,23 @@ def _covariance_matrix(*args, use_float32=False):
     return out_gpu * fractionalR0
 
 
-def _create_guide_star_grid(sampling, D, rotation_angle, offset_x, offset_y, use_float32=False):
+def _create_guide_star_grid(
+    sampling,
+    D,
+    rotation_angle,
+    offset_x,
+    offset_y,
+    use_float32=False,
+    magnification_x=1.0,
+    magnification_y=1.0,
+):
     """GPU version of guide star grid creation.
 
     Mirrors :func:`pyTomoAO.tomographyUtilsCPU._create_guide_star_grid`, including its
     conventions: ``D`` is the support diameter ``DSupport``, the offsets are fractions of it
-    and move the points by ``-offset * D``, and the rotation is counter-clockwise about the
-    pupil centre and applied before the offset.
+    and move the points by ``-offset * D``, the rotation is counter-clockwise about the
+    pupil centre, and the order is scale (``magnification_x``/``magnification_y``, in the
+    lenslet frame), rotate, then shift.
     """
     # Set computation dtype
     dtype = cp.float32 if use_float32 else cp.float64
@@ -392,9 +405,11 @@ def _create_guide_star_grid(sampling, D, rotation_angle, offset_x, offset_y, use
     y_range = cp.linspace(-1, 1, sampling, dtype=dtype) * D / 2
     x_gpu, y_gpu = cp.meshgrid(x_range, y_range)
 
-    # Flatten, rotate, and apply offsets. wfsLensletsRotation is specified in radians and
-    # _rotateWFS expects radians, so the angle is passed straight through.
-    x_flat, y_flat = _rotateWFS(x_gpu.flatten(), y_gpu.flatten(), rotation_angle, use_float32)
+    # Flatten, scale, rotate, and apply offsets. wfsLensletsRotation is specified in radians
+    # and _rotateWFS expects radians, so the angle is passed straight through.
+    x_flat = x_gpu.flatten() * magnification_x
+    y_flat = y_gpu.flatten() * magnification_y
+    x_flat, y_flat = _rotateWFS(x_flat, y_flat, rotation_angle, use_float32)
     x_flat = x_flat - offset_x * D
     y_flat = y_flat - offset_y * D
 
@@ -478,6 +493,7 @@ def _auto_correlation(
     D = lgsWfsParams.DSupport
     wfsLensletsRotation = lgsWfsParams.wfsLensletsRotation
     wfsLensletsOffset = lgsWfsParams.wfsLensletsOffset
+    wfsLensletsMagnification = _wfs_magnification(lgsWfsParams, lgsAsterismParams.nLGS)
 
     # Atmospheric parameters
     nLayer = atmParams.nLayer
@@ -499,12 +515,9 @@ def _auto_correlation(
     mask_flat = mask_gpu.flatten()
     mask_indices = cp.where(mask_flat)[0]
     mask_sum = len(mask_indices)
-    S_gpu = [None] * len(kGs)
 
-    for k in range(len(kGs)):
-        # Get the indices
-        jGs, iGs = np.unravel_index(kGs[k] - 1, (nGs, nGs))
-
+    def _block(iGs, jGs):
+        """Covariance between the valid points of guide stars iGs and jGs, summed over layers."""
         buf_gpu = cp.zeros((mask_sum, mask_sum), dtype=dtype)
 
         # Create grids for guide stars, keeping only the valid points
@@ -515,6 +528,8 @@ def _auto_correlation(
             wfsLensletsOffset[0, iGs],
             wfsLensletsOffset[1, iGs],
             use_float32,
+            magnification_x=float(wfsLensletsMagnification[0, iGs]),
+            magnification_y=float(wfsLensletsMagnification[1, iGs]),
         )
 
         x2_gpu, y2_gpu = _create_guide_star_grid(
@@ -524,6 +539,8 @@ def _auto_correlation(
             wfsLensletsOffset[0, jGs],
             wfsLensletsOffset[1, jGs],
             use_float32,
+            magnification_x=float(wfsLensletsMagnification[0, jGs]),
+            magnification_y=float(wfsLensletsMagnification[1, jGs]),
         )
 
         x1_gpu = x1_gpu.flatten()[mask_indices]
@@ -560,7 +577,13 @@ def _auto_correlation(
                 iZ_gpu, jZ_gpu, r0, L0, fractionnalR0[kLayer], use_float32=use_float32
             )
 
-        S_gpu[k] = buf_gpu.T
+        return buf_gpu.T
+
+    S_gpu = [None] * len(kGs)
+    for k in range(len(kGs)):
+        # Get the indices
+        jGs, iGs = np.unravel_index(kGs[k] - 1, (nGs, nGs))
+        S_gpu[k] = _block(iGs, jGs)
 
     # Rearrange results into full matrix. Blocks not covered by kGs or the diagonal stay
     # zero and are discarded by the symmetrisation below, so they share one zero block
@@ -570,10 +593,14 @@ def _auto_correlation(
     for c, i in enumerate(kGs):
         S_tmp_gpu[i - 1] = S_gpu[c]
 
-    # Handle diagonal elements
+    # Handle diagonal elements. As on the CPU, a sensor whose magnification differs from
+    # the first sensor's needs its own auto-covariance block; rotations and offsets do not.
     diagonal_indices_1d = np.diag_indices(nGs)[0] * nGs + np.diag_indices(nGs)[1]
-    for i in diagonal_indices_1d:
-        S_tmp_gpu[i] = S_tmp_gpu[0]
+    for iGs, i in enumerate(diagonal_indices_1d):
+        if np.array_equal(wfsLensletsMagnification[:, iGs], wfsLensletsMagnification[:, 0]):
+            S_tmp_gpu[i] = S_tmp_gpu[0]
+        else:
+            S_tmp_gpu[i] = _block(iGs, iGs)
 
     # Stack and reshape
     S_tmp_gpu = cp.stack(S_tmp_gpu, axis=0)
@@ -642,6 +669,7 @@ def _cross_correlation(
     D = lgsWfsParams.DSupport
     wfsLensletsRotation = lgsWfsParams.wfsLensletsRotation
     wfsLensletsOffset = lgsWfsParams.wfsLensletsOffset
+    wfsLensletsMagnification = _wfs_magnification(lgsWfsParams, lgsAsterismParams.nLGS)
 
     # Atmospheric parameters
     nLayer = atmParams.nLayer
@@ -667,6 +695,8 @@ def _cross_correlation(
             wfsLensletsOffset[0, iGs],
             wfsLensletsOffset[1, iGs],
             use_float32,
+            magnification_x=float(wfsLensletsMagnification[0, iGs]),
+            magnification_y=float(wfsLensletsMagnification[1, iGs]),
         )
 
         # Create grid for the science target

@@ -170,7 +170,9 @@ def _rotateWFS(px, py, rotAngleInRadians):
     return pxx, pyy
 
 
-def _create_guide_star_grid(sampling, D, rotation_angle, offset_x, offset_y):
+def _create_guide_star_grid(
+    sampling, D, rotation_angle, offset_x, offset_y, magnification_x=1.0, magnification_y=1.0
+):
     """
     Pupil-plane positions of one WFS's phase sample points, with its registration applied.
 
@@ -185,6 +187,10 @@ def _create_guide_star_grid(sampling, D, rotation_angle, offset_x, offset_y):
             subaperture is ``1 / validLLMapSupport.shape[0]``). The points are moved by
             ``-offset_x * D``.
         offset_y (float): Same along y.
+        magnification_x (float, optional): Scale factor of the grid along the lenslet
+            ``x`` axis, about the pupil centre (default 1). Scaling the sample points also
+            scales the subapertures the gradient stencil spans.
+        magnification_y (float, optional): Same along the lenslet ``y`` axis.
 
     Returns:
     --------
@@ -193,21 +199,41 @@ def _create_guide_star_grid(sampling, D, rotation_angle, offset_x, offset_y):
 
     Notes:
     ------
-        The order is rotate (about the pupil centre), then shift (in the pupil frame).
+        The order is scale (in the lenslet frame, about the pupil centre), rotate (about the
+        pupil centre), then shift (in the pupil frame). A magnification of exactly 1 is a
+        multiplication by 1.0, so the default leaves the coordinates bit-identical.
     """
 
     # Create a grid of points in Cartesian coordinates
     x, y = np.meshgrid(np.linspace(-1, 1, sampling) * D / 2, np.linspace(-1, 1, sampling) * D / 2)
 
-    # Flatten the grid, rotate the positions, and apply the specified offsets.
+    # Flatten the grid, scale it, rotate the positions, and apply the specified offsets.
     # wfsLensletsRotation is specified in radians and _rotateWFS expects radians, so the
     # angle is passed straight through.
-    x, y = _rotateWFS(x.flatten(), y.flatten(), rotation_angle)
+    x = x.flatten() * magnification_x
+    y = y.flatten() * magnification_y
+    x, y = _rotateWFS(x, y, rotation_angle)
     x = x - offset_x * D  # Apply x offset
     y = y - offset_y * D  # Apply y offset
 
     # Reshape the modified coordinates back to the original grid shape
     return x.reshape(sampling, sampling), y.reshape(sampling, sampling)
+
+
+def _wfs_magnification(lgsWfsParams, nGs):
+    """Per-WFS lenslet magnification as a ``(2, nGs)`` array ``[[mx...], [my...]]``.
+
+    Shared by the CPU and GPU kernels. Parameter objects without the attribute (written
+    before it existed, or minimal stand-ins) get no magnification, and a 1-D per-WFS array
+    is taken as isotropic.
+    """
+    magnification = getattr(lgsWfsParams, "wfsLensletsMagnification", None)
+    if magnification is None:
+        return np.ones((2, nGs))
+    magnification = np.asarray(magnification, dtype=float)
+    if magnification.ndim == 1:
+        magnification = np.vstack([magnification, magnification])
+    return magnification
 
 
 def _calculate_scaled_shifted_coords(
@@ -380,6 +406,8 @@ def _auto_correlation(tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, gr
         - ``DSupport`` (float): diameter of the padded lenslet support [m]
         - ``wfsLensletsRotation`` (ndarray): lenslet rotations [rad], counter-clockwise
         - ``wfsLensletsOffset`` (ndarray): lenslet offsets [fraction of ``DSupport``]
+        - ``wfsLensletsMagnification`` (ndarray, optional): ``(2, nLGS)`` lenslet
+          magnifications along the lenslet x and y axes (default 1)
 
     atmParams : object
         Atmospheric parameters:
@@ -423,6 +451,7 @@ def _auto_correlation(tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, gr
     D = lgsWfsParams.DSupport
     wfsLensletsRotation = lgsWfsParams.wfsLensletsRotation
     wfsLensletsOffset = lgsWfsParams.wfsLensletsOffset
+    wfsLensletsMagnification = _wfs_magnification(lgsWfsParams, lgsAsterismParams.nLGS)
 
     # Atmospheric parameters
     nLayer = atmParams.nLayer
@@ -441,12 +470,9 @@ def _auto_correlation(tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, gr
     # covariance avoids evaluating ~71% of the Bessel calls only to discard them, and the
     # mask does not depend on the layer, so it is applied once outside the loop.
     mask_flat = mask.flatten()
-    S = [None] * len(kGs)
 
-    for k in range(len(kGs)):
-        # Get the indices iGs and jGs from the index kGs(k)
-        jGs, iGs = np.unravel_index(kGs[k] - 1, (nGs, nGs))  # Adjust for 0-based index in Python
-
+    def _block(iGs, jGs):
+        """Covariance between the valid points of guide stars iGs and jGs, summed over layers."""
         buf = 0
 
         # Create grids for the first and second guide stars, keeping only valid points
@@ -456,6 +482,8 @@ def _auto_correlation(tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, gr
             wfsLensletsRotation[iGs],
             wfsLensletsOffset[0, iGs],
             wfsLensletsOffset[1, iGs],
+            magnification_x=float(wfsLensletsMagnification[0, iGs]),
+            magnification_y=float(wfsLensletsMagnification[1, iGs]),
         )
         x2, y2 = _create_guide_star_grid(
             sampling,
@@ -463,6 +491,8 @@ def _auto_correlation(tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, gr
             wfsLensletsRotation[jGs],
             wfsLensletsOffset[0, jGs],
             wfsLensletsOffset[1, jGs],
+            magnification_x=float(wfsLensletsMagnification[0, jGs]),
+            magnification_y=float(wfsLensletsMagnification[1, jGs]),
         )
         x1, y1 = x1.flatten()[mask_flat], y1.flatten()[mask_flat]
         x2, y2 = x2.flatten()[mask_flat], y2.flatten()[mask_flat]
@@ -479,7 +509,13 @@ def _auto_correlation(tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, gr
             # Compute the covariance matrix over the valid points only
             buf = buf + _covariance_matrix(iZ, jZ, r0, L0, fractionnalR0[kLayer])
 
-        S[k] = buf.T
+        return buf.T
+
+    S = [None] * len(kGs)
+    for k in range(len(kGs)):
+        # Get the indices iGs and jGs from the index kGs(k)
+        jGs, iGs = np.unravel_index(kGs[k] - 1, (nGs, nGs))  # Adjust for 0-based index in Python
+        S[k] = _block(iGs, jGs)
 
     # Rearrange the results into a full nGs x nGs matrix. The blocks not covered by kGs or
     # the diagonal stay zero and are discarded by the symmetrisation below, so they can all
@@ -493,8 +529,15 @@ def _auto_correlation(tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, gr
     # If you want these as a 1D array of indices
     diagonal_indices_1d = np.diag_indices(nGs)[0] * nGs + np.diag_indices(nGs)[1]
 
-    for i in diagonal_indices_1d:
-        S_tmp[i] = S_tmp[0]
+    # A sensor's auto-covariance block depends only on the distances between its own
+    # points. Rotations and offsets preserve them (and the cone compression is common to
+    # all LGS), so every diagonal block equals the first one -- unless the sensor's
+    # magnification differs from the first sensor's, in which case it is computed.
+    for iGs, i in enumerate(diagonal_indices_1d):
+        if np.array_equal(wfsLensletsMagnification[:, iGs], wfsLensletsMagnification[:, 0]):
+            S_tmp[i] = S_tmp[0]
+        else:
+            S_tmp[i] = _block(iGs, iGs)
 
     S_tmp = np.stack(S_tmp, axis=0)
     S = (
@@ -525,6 +568,8 @@ def _cross_correlation(tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, g
         - ``DSupport`` (float): diameter of the padded lenslet support [m]
         - ``wfsLensletsRotation`` (ndarray): lenslet rotations [rad], counter-clockwise
         - ``wfsLensletsOffset`` (ndarray): lenslet offsets [fraction of ``DSupport``]
+        - ``wfsLensletsMagnification`` (ndarray, optional): ``(2, nLGS)`` lenslet
+          magnifications along the lenslet x and y axes (default 1)
 
     atmParams : object
         Atmospheric parameters:
@@ -578,6 +623,7 @@ def _cross_correlation(tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, g
     D = lgsWfsParams.DSupport
     wfsLensletsRotation = lgsWfsParams.wfsLensletsRotation
     wfsLensletsOffset = lgsWfsParams.wfsLensletsOffset
+    wfsLensletsMagnification = _wfs_magnification(lgsWfsParams, lgsAsterismParams.nLGS)
 
     # Atmospheric parameters
     nLayer = atmParams.nLayer
@@ -607,6 +653,8 @@ def _cross_correlation(tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, g
             wfsLensletsRotation[iGs],
             wfsLensletsOffset[0, iGs],
             wfsLensletsOffset[1, iGs],
+            magnification_x=float(wfsLensletsMagnification[0, iGs]),
+            magnification_y=float(wfsLensletsMagnification[1, iGs]),
         )
 
         x2, y2 = np.meshgrid(
