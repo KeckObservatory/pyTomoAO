@@ -12,6 +12,78 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Registration of the WFSs and the DM on the pupil, for reconstructors built from measured
+misregistrations (e.g. STRATA's adaptive secondary): a per-WFS lenslet magnification, DM
+shift/rotation/magnification and explicit actuator layouts in the fitting step, and a model
+interaction matrix with finite-difference sensitivities to fit them on sky. With every new
+parameter at its default, reconstructors, influence functions and `FR` are bit-identical
+to 2.1.0.
+
+### Added
+
+- **`wfsLensletsMagnification`** (`lgs_wfs_parameters`, optional): per-WFS magnification of
+  the lenslet array on the pupil, `nLGS` values (isotropic) or `[[mx...], [my...]]`
+  (anamorphic, along the lenslet axes). Positions and subaperture size scale together about
+  the pupil centre, applied before the rotation and the offset. Used by both the CPU and
+  GPU covariance kernels; the GPU path is untested on a device (see Tests below).
+- **DM registration in the fitting step** (`dm_parameters`, optional): `dmShift` (`[x, y]`,
+  actuator pitches; positive moves the actuators towards +x/+y), `dmRotation` (radians,
+  counter-clockwise) and `dmMagnification` (scalar or `[mx, my]`), applied as scale, rotate,
+  then shift about the pupil centre when the influence functions are placed.
+- **Explicit actuator layouts**: `dm_parameters.actuatorCoordinates`, a `[[x...], [y...]]`
+  list in metres on the pupil, replaces the square `validActuators` grid in the fitting
+  step (e.g. for rings of actuators). `fitting.set_influence_function` takes a
+  `gridDiameter` to place them; `assemble_reconstructor_and_fitting` passes `DSupport`.
+  `dmParameters.nActuatorsFitted` gives the length of the command vector.
+- `fitting.actuator_positions()`: the registered actuator positions on the fitting grid.
+- `assemble_reconstructor_and_fitting(sigma1=..., sigma2=...)`: the influence-function
+  widths, previously fixed at 1.0 and 1.7 grid pixels (still the defaults), which only
+  match 0.5 and 0.85 pitches for a square DM in Fried geometry.
+- **Model interaction matrix** (`pyTomoAO.registration`):
+  `model_interaction_matrix` builds the synthetic slopes-by-actuators interaction matrix
+  from the same subaperture geometry (rotation, offset, magnification), gradient operator
+  and influence functions (DM registration, explicit layouts, conjugation altitude) as the
+  reconstructor and the fitting; `interaction_matrix_sensitivities` returns its central
+  finite-difference derivatives for parameters named like `"dmShift[0]"` or
+  `"wfsLensletsOffset[0, 1]"`, for SPRINT-style registration fits. Also available as
+  `tomographicReconstructor.model_interaction_matrix()` and
+  `tomographicReconstructor.interaction_matrix_sensitivities()`.
+- User-guide page *Registration* covering the conventions of all the registration
+  parameters and the fit workflow.
+
+### Changed
+
+- `_auto_correlation` (both backends) used WFS 0's auto-covariance block for every WFS.
+  That is exact for rotations and offsets, which preserve distances, but not for a
+  magnification, so the diagonal block of a WFS whose magnification differs from WFS 0's
+  is now computed. The loop body is factored into a local `_block(iGs, jGs)`.
+- `_create_guide_star_grid` (private, both backends) gains `magnification_x` and
+  `magnification_y` keyword arguments, default 1.
+- `visualize_commands` plots the commands at the actuator positions for an explicit layout.
+- `lgsWfsParameters.__str__` prints the offset as a fraction of `DSupport` and in
+  subapertures, and the magnification; `dmParameters.__str__` prints the layout and the
+  registration.
+
+### Fixed
+
+- **`wfsLensletsOffset` was documented in the wrong units.** The property docstring and
+  `__str__` said subapertures, the kernel docstrings "normalised" and the user guide "a
+  fraction of the pupil"; both backends have always applied it as a fraction of `DSupport`
+  (the padded lenslet support, `D (nLenslet + 4) / nLenslet`), moving the sample points by
+  `-offset * DSupport`. Behaviour is unchanged: the bundled `keck` configuration's
+  `0.0095833` is `0.23 / 24`, i.e. 0.23 subapertures in this convention. The sign, the
+  counter-clockwise rotation about the pupil centre and the rotate-then-shift order are now
+  documented and tested.
+
+### Tests
+
+- `tests/test_wfs_registration.py`, `tests/test_dm_registration.py` and
+  `tests/test_registration.py`, on small synthetic configurations (`make_small_config`
+  and `write_config` fixtures in `conftest.py`).
+- A `gpu_kernels_on_numpy` fixture loads `tomographyUtilsGPU` against a NumPy stand-in for
+  CuPy, so the GPU module's geometry and reconstructor algebra are checked against the CPU
+  kernels on machines without CUDA. The CUDA kernels themselves are not exercised.
+
 ## [2.1.0] - 2026-10-31
 
 Adds SLODAR turbulence profiling and the tools to use a measured profile and noise in the

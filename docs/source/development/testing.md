@@ -37,6 +37,9 @@ conda run -n pytomoao310 pytest
 | `test_dmParametersClass.py`         | Actuator maps and geometry validation              |
 | `test_fitting.py`                   | Influence functions and the fitting matrix         |
 | `test_tomographicReconstructor.py`  | End-to-end reconstructor construction              |
+| `test_wfs_registration.py`          | WFS offset/rotation conventions, magnification     |
+| `test_dm_registration.py`           | DM registration and explicit actuator layouts      |
+| `test_registration.py`              | Model interaction matrix and its sensitivities     |
 
 The parameter classes are the cheapest place to add tests, and the place where a bad
 configuration does the most damage — new validation logic should always come with a test
@@ -70,7 +73,11 @@ before opening a pull request if you want to see exactly what CI will say.
 - Use the configurations under `examples/benchmark/` rather than inventing new YAML where
   possible — they exercise realistic geometries.
 - Reconstructor construction for the full KAPA configuration is not fast; prefer the
-  single-channel or REVOLT configurations for tests that only need *a* reconstructor.
+  single-channel or REVOLT configurations for tests that only need *a* reconstructor, or
+  the `make_small_config` and `write_config` fixtures for a small synthetic geometry.
+- The `gpu_kernels_on_numpy` fixture runs `tomographyUtilsGPU`'s Python code on NumPy (the
+  CUDA kernels replaced), so a change to the GPU module can be compared with the CPU
+  kernels without a device. It does not replace a run on real hardware.
 - Test validation failures explicitly, since raising the right exception type is part of
   the parameter classes' contract:
 
