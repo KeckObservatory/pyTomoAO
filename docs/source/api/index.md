@@ -18,6 +18,8 @@ start with {doc}`../user-guide/concepts` instead.
 | {py:func}`~pyTomoAO.slope_conversion.slope_conversion_matrix`            | Converts external slopes (e.g. SPECULA) to the reconstructor's convention |
 | {py:func}`~pyTomoAO.registration.model_interaction_matrix`               | Synthetic interaction matrix with the WFS and DM registration    |
 | {py:func}`~pyTomoAO.registration.interaction_matrix_sensitivities`       | Its finite-difference derivatives with respect to the registration |
+| {py:func}`~pyTomoAO.registration.subaperture_illumination`              | Lit fraction of every subaperture of every WFS, registration included |
+| {py:class}`~pyTomoAO.registration.PupilAmplitudeMap`                     | Sampled pupil amplitude for the partly-lit-subaperture model     |
 
 All these classes are re-exported at package level, so either import style works:
 
@@ -65,6 +67,10 @@ Each class gets its own page with every public method and property.
    pyTomoAO.registration.interaction_matrix_sensitivities
    pyTomoAO.registration.parse_parameter
    pyTomoAO.registration.wfs_sample_coordinates
+   pyTomoAO.registration.subaperture_illumination
+   pyTomoAO.registration.amplitude_weighted_gradient
+   pyTomoAO.registration.annular_pupil
+   pyTomoAO.registration.PupilAmplitudeMap
 ```
 
 ## Internal computation kernels

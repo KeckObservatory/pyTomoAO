@@ -96,6 +96,50 @@ D = rec.model_interaction_matrix()  # (nLGS * 2 * nValidSubap, nAct)
 - `block_diagonal=True` returns one copy of the actuators per WFS, the layout
   `build_reconstructor(IM=...)` expects.
 
+## Partly illuminated subapertures
+
+By default the model treats every valid subaperture as fully lit and takes its slope from
+`Gamma`'s 3 × 3 stencil. Edge subapertures, and those crossed by a central obscuration or
+spiders, are not: their slope is the amplitude-weighted mean gradient over the lit part, and
+which part is lit moves when the WFS is shifted, rotated or magnified on the pupil. That is
+where a shift or a rotation shows most, so a fit that uses them needs the pupil. (The
+`amplMask` of the gradient operator does not help here: it is an all-or-nothing gate per
+lenslet.)
+
+Pass the pupil amplitude to opt in:
+
+```python
+from pyTomoAO.registration import PupilAmplitudeMap
+
+pupil = PupilAmplitudeMap(amplitude, pixelScale)    # (ny, nx) map, rows along y, metres
+illum = rec.subaperture_illumination(pupil)         # (nLGS, nValidSubap), lit fraction
+valid = illum >= 0.3                                 # per-WFS valid sets, e.g. the RTC's cut
+D = rec.model_interaction_matrix(pupilAmplitude=pupil, overSampling=4,
+                                 validSubapertures=valid)
+S = rec.interaction_matrix_sensitivities(params, pupilAmplitude=pupil, overSampling=4,
+                                         validSubapertures=valid)
+```
+
+- `pupilAmplitude` is any callable `A(x, y)` in the pupil frame (metres). `PupilAmplitudeMap`
+  interpolates a sampled map bilinearly (zero outside); `annular_pupil(D, obstruction)` is a
+  hard-edged annulus for tests.
+- Each subaperture is split into `overSampling²` cells of the oversampled grid. A cell's
+  gradient is the difference across its four corners, its weight the mean amplitude over
+  `illuminationSamples²` points of the cell seen through the WFS's registered lenslet grid,
+  and the slope is the weighted mean, in `Gamma`'s units. With a uniform pupil and
+  `overSampling=2` this is `Gamma` exactly. `overSampling=4` resolves the lit part of a
+  subaperture better; the influence functions keep their physical size.
+- The sensitivities see the pupil edge move: a WFS shift changes both where the phase is
+  sampled and how its edge subapertures are weighted.
+- `subaperture_illumination` (also `pyTomoAO.registration.subaperture_illumination`) is the lit
+  fraction of each subaperture of each WFS: proportional to its flux, so photon-noise
+  variances scale as its inverse when weighting a fit.
+- `validSubapertures` (per-WFS boolean sets) and `minIllumination` give zero rows for
+  subapertures that a WFS does not use, keeping `Gamma`'s row layout; `validLLMap` can be the
+  union of the sets. Simulators and RTCs often drop subapertures below an illumination
+  threshold per sensor (MAOS: `powfs.saat`), and a misregistered WFS crosses it.
+- Without these arguments the model interaction matrix is unchanged.
+
 ## Sensitivities and a registration fit
 
 {py:meth}`~pyTomoAO.reconstructor.tomographicReconstructor.interaction_matrix_sensitivities`

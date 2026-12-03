@@ -55,6 +55,18 @@ to 2.1.0.
   polygon starting on +x (e.g. MAOS's square on the diagonals, `[-135, 135, -45, 45]`).
   Absent or `null`, the stars stay at `i * 360 / nLGS` and the directions are bit-identical
   to 2.1.0.
+- **Partly illuminated subapertures in the model interaction matrix** (opt-in):
+  `model_interaction_matrix(pupilAmplitude=..., overSampling=..., illuminationSamples=...,
+  minIllumination=..., validSubapertures=...)`, passed through by
+  `interaction_matrix_sensitivities`. With the pupil amplitude, each WFS's slopes are
+  amplitude-weighted mean gradients over its registered subapertures
+  (`registration.amplitude_weighted_gradient`), so edge subapertures and their change
+  under a WFS shift, rotation or magnification are modelled; per-WFS valid sets give zero
+  rows. `registration.subaperture_illumination` (and
+  `tomographicReconstructor.subaperture_illumination`) returns the lit fraction of every
+  subaperture of every WFS, for flux-based noise weights. `PupilAmplitudeMap` and
+  `annular_pupil` provide `A(x, y)`. Without these arguments the model is unchanged; with a
+  uniform pupil and `overSampling=2` the operator equals `Gamma`.
 - **`build_reconstructor(filterLgsTipTilt=True)`**: a model-based reconstructor blind to
   the tip and tilt of every LGS WFS, which LGS sensors do not measure (uplink jitter, uplink
   tip/tilt loop). Exact limit of adding `beta T T^T` (per-WFS tilt vectors) to the noise
@@ -95,7 +107,8 @@ to 2.1.0.
 ### Tests
 
 - `tests/test_wfs_registration.py`, `tests/test_dm_registration.py`,
-  `tests/test_registration.py` and `tests/test_tip_tilt_filter.py`, on small synthetic
+  `tests/test_registration.py`, `tests/test_tip_tilt_filter.py` and
+  `tests/test_edge_illumination.py`, on small synthetic
   configurations (`make_small_config` and `write_config` fixtures in `conftest.py`).
 - A `gpu_kernels_on_numpy` fixture loads `tomographyUtilsGPU` against a NumPy stand-in for
   CuPy, so the GPU module's geometry and reconstructor algebra are checked against the CPU

@@ -21,6 +21,7 @@ from pyTomoAO.registration import (
     interaction_matrix_sensitivities as _interaction_matrix_sensitivities,
 )
 from pyTomoAO.registration import model_interaction_matrix as _model_interaction_matrix
+from pyTomoAO.registration import subaperture_illumination as _subaperture_illumination
 from pyTomoAO.slope_conversion import slope_conversion_matrix as _slope_conversion_matrix
 from pyTomoAO.tomographyParametersClass import tomographyParameters
 
@@ -1058,8 +1059,10 @@ class tomographicReconstructor:
         Parameters
         ----------
         **kwargs
-            ``stretch_factor``, ``sigma1``, ``sigma2``, ``w1``, ``w2``, ``block_diagonal``;
-            see :func:`pyTomoAO.registration.model_interaction_matrix`.
+            ``stretch_factor``, ``sigma1``, ``sigma2``, ``w1``, ``w2``, ``block_diagonal``,
+            and for partly lit subapertures ``pupilAmplitude``, ``overSampling``,
+            ``illuminationSamples``, ``minIllumination``, ``validSubapertures``; see
+            :func:`pyTomoAO.registration.model_interaction_matrix`.
 
         Returns
         -------
@@ -1070,6 +1073,30 @@ class tomographicReconstructor:
         return _model_interaction_matrix(
             self.lgsWfsParams, self.dmParams, self.lgsAsterismParams, **kwargs
         )
+
+    def subaperture_illumination(self, pupilAmplitude, samples=8):
+        """Illuminated fraction of every valid subaperture of every LGS WFS.
+
+        Wraps :func:`pyTomoAO.registration.subaperture_illumination`: the pupil amplitude
+        ``A(x, y)`` (e.g. :class:`pyTomoAO.registration.PupilAmplitudeMap`) averaged over each
+        subaperture of the WFS's registered lenslet grid.
+
+        Parameters
+        ----------
+        pupilAmplitude : callable
+            ``A(x, y)`` in the pupil frame [m].
+        samples : int, optional
+            Samples per subaperture side (default 8).
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(nLGS, nValidSubap)``, subapertures in the order of the rows of :attr:`Gamma`.
+            Proportional to each subaperture's flux, so photon-noise variances scale as its
+            inverse; ``illumination >= threshold`` gives per-WFS valid sets for
+            ``model_interaction_matrix(validSubapertures=...)``.
+        """
+        return _subaperture_illumination(self.lgsWfsParams, pupilAmplitude, samples=samples)
 
     def interaction_matrix_sensitivities(self, parameters, steps=None, **kwargs):
         """Finite-difference derivatives of :meth:`model_interaction_matrix`.

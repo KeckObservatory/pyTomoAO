@@ -41,6 +41,7 @@ conda run -n pytomoao310 pytest
 | `test_dm_registration.py`           | DM registration and explicit actuator layouts      |
 | `test_registration.py`              | Model interaction matrix and its sensitivities     |
 | `test_tip_tilt_filter.py`           | LGS tip/tilt-blind reconstructor (`filterLgsTipTilt`) |
+| `test_edge_illumination.py`         | Partly lit subapertures in the model interaction matrix |
 
 The parameter classes are the cheapest place to add tests, and the place where a bad
 configuration does the most damage — new validation logic should always come with a test

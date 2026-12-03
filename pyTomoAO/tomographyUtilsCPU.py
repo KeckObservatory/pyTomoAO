@@ -697,6 +697,8 @@ def _sparseGradientMatrixAmplitudeWeighted(
         It is a binary gate, not a weighting: a valid lenslet is used only if all
         ``(overSampling + 1)**2`` stencil samples are 1, and a gated lenslet gives two zero
         rows (its X and Y slopes) and adds no points to ``gridMask``. Default: all ones.
+        For amplitude-weighted slopes of partly lit subapertures in the model interaction
+        matrix, see :func:`pyTomoAO.registration.amplitude_weighted_gradient`.
     overSampling : int, optional
         Oversampling factor for the gridMask, either 2 or 4 (default is 2).
 
