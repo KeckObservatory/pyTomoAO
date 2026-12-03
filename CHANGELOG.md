@@ -77,6 +77,12 @@ to 2.1.0.
 
 ### Fixed
 
+- **`_sparseGradientMatrixAmplitudeWeighted(amplMask=...)` raised `ValueError`** as soon as the
+  mask gated out a valid lenslet (the lenslet's slot in the sparse arrays was left unfilled).
+  A gated lenslet now gives two zero rows, so the rows stay aligned with `validLLMap`. The
+  docstring now says what the mask is: a binary all-or-nothing gate per lenslet, not an
+  amplitude weighting. No package code path passes a mask, so nothing else changes.
+
 - **`wfsLensletsOffset` was documented in the wrong units.** The property docstring and
   `__str__` said subapertures, the kernel docstrings "normalised" and the user guide "a
   fraction of the pupil"; both backends have always applied it as a fraction of `DSupport`

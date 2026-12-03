@@ -764,7 +764,10 @@ def _sparseGradientMatrixAmplitudeWeighted(validLenslet, amplMask=None, overSamp
     validLenslet : numpy.ndarray
         2D valid lenslet map.
     amplMask : numpy.ndarray, optional
-        2D amplitude weight mask. Defaults to uniform weighting.
+        ``(nMap, nMap)`` mask on the oversampled grid, ``nMap = overSampling * nLenslet + 1``.
+        It is a binary gate, not a weighting: a valid lenslet is used only if all
+        ``(overSampling + 1)**2`` stencil samples are 1, and a gated lenslet gives two zero
+        rows (its X and Y slopes) and adds no points to ``gridMask``. Default: all ones.
     overSampling : int, optional
         Oversampling factor for the gridMask, either 2 or 4 (default is 2).
 
@@ -879,6 +882,16 @@ def _sparseGradientMatrixAmplitudeWeighted(validLenslet, amplMask=None, overSamp
                     s_y[u - 1] = s0y
                     u = u + num_points
                     gridMask[iMap0 + iOffset - 1, jMap0 + jOffset - 1] = True
+                else:
+                    # Gated out by amplMask: keep the lenslet's two rows, with zero weights, so
+                    # that the rows stay aligned with validLenslet. (Without this the slot was
+                    # left unfilled and the index conversion below raised ValueError.)
+                    iOffset = overSampling * (iLenslet - 1)
+                    i_x[u - 1] = i0x + iOffset
+                    j_x[u - 1] = j0x + jOffset
+                    i_y[u - 1] = i0y + iOffset
+                    j_y[u - 1] = j0y + jOffset
+                    u = u + num_points
 
     # Create sparse matrix in CSR format
     # Convert indices to linear indices

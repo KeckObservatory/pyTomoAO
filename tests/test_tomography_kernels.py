@@ -312,3 +312,43 @@ class TestFieldOptimisationRank:
         )
         assert on_cpu.shape[0] == n_fit_src**2
         assert np.abs(on_gpu - on_cpu).max() / np.abs(on_cpu).max() < 1e-9
+
+
+class TestAmplitudeMaskGate:
+    """``amplMask`` of the gradient operator is a binary gate per lenslet (both backends)."""
+
+    @staticmethod
+    def _dense(Gamma, gridMask):
+        full = np.zeros((Gamma.shape[0], gridMask.size))
+        full[:, gridMask.ravel()] = Gamma.toarray()
+        return full
+
+    @pytest.mark.parametrize("gpu", [False, True])
+    def test_gated_lenslet_gives_zero_rows(self, gpu, request):
+        from pyTomoAO import tomographyUtilsCPU as cpu_kernels
+
+        module = request.getfixturevalue("gpu_kernels_on_numpy") if gpu else cpu_kernels
+        valid = np.ones((3, 3), bool)
+        valid[0, 2] = False
+        ref, ref_mask = module._sparseGradientMatrixAmplitudeWeighted(valid)
+        ampl = np.ones((7, 7))
+        ampl[3, 0] = 0.0  # a stencil sample of lenslet (1, 0) only, the 2nd in column-major order
+        G, mask = module._sparseGradientMatrixAmplitudeWeighted(valid, amplMask=ampl)
+        n = int(valid.sum())
+        assert G.shape[0] == ref.shape[0]
+        dense, dense_ref = self._dense(G, mask), self._dense(ref, ref_mask)
+        gated = [1, n + 1]  # X and Y rows of the gated lenslet
+        assert not np.any(dense[gated])
+        keep = [r for r in range(2 * n) if r not in gated]
+        assert np.array_equal(dense[keep], dense_ref[keep])
+        # Points used only by the gated lenslet leave the grid mask.
+        assert mask.sum() == ref_mask.sum() - 2 and not mask[3, 0] and not mask[3, 1]
+
+    def test_default_mask_unchanged(self):
+        from pyTomoAO import tomographyUtilsCPU as cpu_kernels
+
+        valid = np.ones((4, 4), bool)
+        a, ma = cpu_kernels._sparseGradientMatrixAmplitudeWeighted(valid)
+        b, mb = cpu_kernels._sparseGradientMatrixAmplitudeWeighted(valid, amplMask=np.ones((9, 9)))
+        assert np.array_equal(ma, mb)
+        assert np.array_equal(a.toarray(), b.toarray()) and a.nnz == b.nnz
