@@ -448,6 +448,133 @@ class fitting:
         self.actuator_coordinates = new_coords
         return new_coords
 
+    @staticmethod
+    def _registration(dmParams):
+        """``(shift, rotation, magnification)`` of ``dmParams``, identity where absent.
+
+        Parameter objects without the registration attributes (written before they existed,
+        or minimal stand-ins) are treated as perfectly registered.
+        """
+        shift = getattr(dmParams, "dmShift", None)
+        rotation = getattr(dmParams, "dmRotation", None)
+        magnification = getattr(dmParams, "dmMagnification", None)
+        shift = np.zeros(2) if shift is None else np.asarray(shift, dtype=float)
+        rotation = 0.0 if rotation is None else float(rotation)
+        magnification = 1.0 if magnification is None else magnification
+        magnification = np.broadcast_to(np.asarray(magnification, dtype=float), (2,))
+        return shift, rotation, magnification
+
+    @staticmethod
+    def _register(x, y, shift_x, shift_y, rotation, magnification):
+        """Scale, rotate (about the origin), then shift centred coordinates ``x``, ``y``."""
+        x = x * magnification[0]
+        y = y * magnification[1]
+        c, s = np.cos(rotation), np.sin(rotation)
+        return x * c - y * s + shift_x, x * s + y * c + shift_y
+
+    def actuator_positions(
+        self, dmParams=None, resolution=None, stretch_factor=1.03, gridDiameter=None
+    ):
+        """
+        Positions of the actuators on the fitting grid, with the DM registration applied.
+
+        Parameters
+        ----------
+        dmParams : object, optional
+            Deformable mirror parameters. If None, uses the associated dmParams.
+        resolution : int, optional
+            Side of the square grid the influence functions are sampled on, i.e. the
+            reconstruction grid (``gridMask.shape[0]``). If None, uses ``self.resolution``.
+        stretch_factor : float, optional
+            Stretch of the square actuator grid relative to the pupil (default 1.03). Not
+            used with explicit ``actuatorCoordinates``.
+        gridDiameter : float, optional
+            Extent in metres of the ``resolution`` grid, end point to end point
+            (``lgsWfsParams.DSupport`` for the reconstruction grid). Required only when
+            ``dmParams.actuatorCoordinates`` is set, to convert metres to grid pixels.
+
+        Returns
+        -------
+        list of tuple
+            ``(y, x)`` positions in grid pixels (row, column; fractional), one per fitted
+            actuator, in the order of the command vector. Also stored as
+            ``self.actuator_coordinates``.
+
+        Raises
+        ------
+        ValueError
+            If ``actuatorCoordinates`` is set and ``gridDiameter`` is not given.
+
+        Notes
+        -----
+        The grid centre ``c = (resolution - 1) / 2`` is the pupil centre. Each nominal
+        position is scaled by ``dmMagnification``, rotated counter-clockwise by
+        ``dmRotation`` about the centre, then shifted by ``dmShift`` actuator pitches; see
+        :class:`~pyTomoAO.dmParametersClass.dmParameters`.
+
+        - Square grid (default): the nominal positions are those of
+          :meth:`map_actuators_to_new_grid`, and the pitch is their spacing on the grid,
+          ``stretch_factor * (resolution - 1) / (nSupport - 1)`` pixels. With no
+          registration the positions are returned untouched, so the influence functions are
+          bit-identical to those of earlier releases.
+        - Explicit ``actuatorCoordinates`` [m]: the registration is applied in metres with
+          the pitch ``dmPitch[0]``, then converted with ``c * (1 + 2 x / gridDiameter)``.
+        """
+        if dmParams is None:
+            dmParams = self.dmParams
+        if resolution is None:
+            resolution = self.resolution
+
+        shift, rotation, magnification = self._registration(dmParams)
+        registered = bool(np.any(shift != 0) or rotation != 0 or np.any(magnification != 1))
+        centre = (resolution - 1) / 2
+        explicit = getattr(dmParams, "actuatorCoordinates", None)
+
+        if explicit is None:
+            # Square grid: positions on the padded actuator map, mapped to the grid.
+            support = dmParams.validActuatorsSupport
+            coords = self.map_actuators_to_new_grid(
+                self.extract_actuator_coordinates(support),
+                support.shape,
+                new_shape=(resolution, resolution),
+                stretch_factor=stretch_factor,
+            )
+            if not registered:
+                return coords
+            pitch_y = stretch_factor * (resolution - 1) / (support.shape[0] - 1)
+            pitch_x = stretch_factor * (resolution - 1) / (support.shape[1] - 1)
+            y, x = (np.array(v, dtype=float) for v in zip(*coords, strict=True))
+            x, y = self._register(
+                x - centre,
+                y - centre,
+                shift[0] * pitch_x,
+                shift[1] * pitch_y,
+                rotation,
+                magnification,
+            )
+            new_coords = list(zip(y + centre, x + centre, strict=True))
+        else:
+            if gridDiameter is None:
+                raise ValueError(
+                    "gridDiameter (the extent of the fitting grid in metres, e.g. "
+                    "lgsWfsParams.DSupport) is required with explicit actuatorCoordinates"
+                )
+            explicit = np.asarray(explicit, dtype=float)
+            pitch = float(np.atleast_1d(dmParams.dmPitch)[0])
+            x, y = self._register(
+                explicit[0],
+                explicit[1],
+                shift[0] * pitch,
+                shift[1] * pitch,
+                rotation,
+                magnification,
+            )
+            to_pixels = 2 * centre / gridDiameter
+            new_coords = list(zip(centre + y * to_pixels, centre + x * to_pixels, strict=True))
+
+        self.actuator_coordinates = new_coords
+        return new_coords
+
     def set_influence_function(
         self,
         dmParams=None,
@@ -458,12 +585,15 @@ class fitting:
         sigma1=0.5 * 2,
         sigma2=0.85 * 2,
         stretch_factor=1.03,
+        gridDiameter=None,
     ):
         """
         Generate a deformable mirror influence function based on the provided parameters.
 
         This method computes the influence functions for each actuator in the DM
-        and stores them in the class.
+        and stores them in the class. The actuators are placed by
+        :meth:`actuator_positions`, so the DM registration (``dmShift``, ``dmRotation``,
+        ``dmMagnification``) and an explicit ``actuatorCoordinates`` layout are honoured.
 
         Parameters
         ----------
@@ -478,9 +608,12 @@ class fitting:
         w1, w2 : float, optional
             Weights for the double Gaussian function.
         sigma1, sigma2 : float, optional
-            Standard deviations for the double Gaussian function.
+            Standard deviations for the double Gaussian function, in grid pixels.
         stretch_factor : float, optional
-            Factor to stretch the normalized coordinates (default: 1.03)
+            Factor to stretch the normalized coordinates (default: 1.03). Square grid only.
+        gridDiameter : float, optional
+            Extent of the grid in metres; required with explicit ``actuatorCoordinates``.
+            See :meth:`actuator_positions`.
 
         Returns
         -------
@@ -495,24 +628,17 @@ class fitting:
 
         logger.info("\n-->> Computing influence function <<--")
 
-        # Extract actuator coordinates from the valid actuator map
-        actuator_coords = self.extract_actuator_coordinates(dmParams.validActuatorsSupport)
-
-        # Get the original shape of the valid actuator map
-        original_shape = dmParams.validActuatorsSupport.shape
-        # Map actuator coordinates to the new grid size
-        new_actuator_coords = self.map_actuators_to_new_grid(
-            actuator_coords,
-            original_shape,
-            new_shape=(resolution, resolution),
-            stretch_factor=stretch_factor,
+        # Actuator positions on the grid, registration applied
+        new_actuator_coords = self.actuator_positions(
+            dmParams, resolution, stretch_factor=stretch_factor, gridDiameter=gridDiameter
         )
+        n_actuators = len(new_actuator_coords)
 
         # Create modes array to store influence functions
-        modes = np.zeros((resolution**2, dmParams.validActuators.sum()))
+        modes = np.zeros((resolution**2, n_actuators))
 
         # Loop through each actuator coordinate
-        for i in range(dmParams.validActuators.sum()):
+        for i in range(n_actuators):
             # Compute the influence function for the current actuator
             IF = self.create_influence_grid(
                 (resolution, resolution), new_actuator_coords[i], w1, w2, sigma1, sigma2

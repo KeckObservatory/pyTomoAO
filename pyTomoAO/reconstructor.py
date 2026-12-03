@@ -718,6 +718,8 @@ class tomographicReconstructor:
         stretch_factor=1.03,
         rotation=None,
         flip=None,
+        sigma1=0.5 * 2,
+        sigma2=0.85 * 2,
     ):
         """
         Assemble the reconstructor and fitting matrices together.
@@ -738,7 +740,18 @@ class tomographicReconstructor:
             Stretch factor for the influence functions (default is 1.03)
         rotation : int, optional
             Rotation of the modes (0, 1, 2, or 3) to apply to the reconstructor
-            (default is None, no rotation)
+            (default is None, no rotation). For a continuous rotation, a shift or a
+            magnification of the DM, set ``dmParams.dmRotation``, ``dmShift`` and
+            ``dmMagnification`` instead; they are applied when the influence functions are
+            placed, before this.
+        flip : bool, optional
+            Additionally flip the rotated modes vertically (default is None, no flip).
+        sigma1, sigma2 : float, optional
+            Widths of the two Gaussian components of the influence functions, in pixels of
+            the reconstruction grid (defaults 1.0 and 1.7, i.e. 0.5 and 0.85 actuator
+            pitches when there are two grid pixels per pitch, as for a square DM in Fried
+            geometry). Set them to match the actual pitch for other layouts, e.g. explicit
+            ``dmParams.actuatorCoordinates``.
 
         Returns
         -------
@@ -768,12 +781,16 @@ class tomographicReconstructor:
 
         # Setup the influence functions and mask them to the grid
         logger.info("\nCalculating influence functions")
+        # The DM registration (dmParams.dmShift, dmRotation, dmMagnification) and an
+        # explicit actuatorCoordinates layout are applied here. gridDiameter is the extent
+        # of the reconstruction grid, needed to place explicit coordinates given in metres.
         self.modes = self.fit.set_influence_function(
             resolution=self.gridMask.shape[0],
             display=False,
-            sigma1=0.5 * 2,
-            sigma2=0.85 * 2,
+            sigma1=sigma1,
+            sigma2=sigma2,
             stretch_factor=stretch_factor,
+            gridDiameter=self.lgsWfsParams.DSupport,
         )
 
         if rotation is not None:
@@ -1063,11 +1080,6 @@ class tomographicReconstructor:
 
         plt = pyplot()
 
-        # Project the commands on the DM surface. As in reconstruct_wavefront, the actuator
-        # map decides what is invalid, so that a genuinely zero command stays visible.
-        valid_act = np.asarray(self.dmParams.validActuatorsSupport, dtype=bool)
-        cmd_mask = np.full(valid_act.shape, np.nan, dtype=np.float64)
-        cmd_mask[valid_act] = dm_commands
         # display the DM commands
         fig, (ax1, ax2) = plt.subplots(1, 2)
         # display the DM commands
@@ -1075,8 +1087,21 @@ class tomographicReconstructor:
         ax1.set_xlabel("DM actuator")
         ax1.set_ylabel("Command Value")
         ax1.set_title("DM Commands")
-        # display the DM surface
-        im2 = ax2.imshow(cmd_mask, cmap="RdBu", origin="lower")
+        coordinates = self.dmParams.actuatorCoordinates
+        if coordinates is None:
+            # Project the commands on the DM surface. As in reconstruct_wavefront, the
+            # actuator map decides what is invalid, so that a genuinely zero command stays
+            # visible.
+            valid_act = np.asarray(self.dmParams.validActuatorsSupport, dtype=bool)
+            cmd_mask = np.full(valid_act.shape, np.nan, dtype=np.float64)
+            cmd_mask[valid_act] = dm_commands
+            # display the DM surface
+            im2 = ax2.imshow(cmd_mask, cmap="RdBu", origin="lower")
+        else:
+            # An explicit layout (e.g. rings) has no square map: show the commands at the
+            # nominal actuator positions instead.
+            im2 = ax2.scatter(coordinates[0], coordinates[1], c=dm_commands, cmap="RdBu")
+            ax2.set_aspect("equal")
         ax2.set_title("DM Surface")
         ax2.set_xticks([])
         ax2.set_yticks([])

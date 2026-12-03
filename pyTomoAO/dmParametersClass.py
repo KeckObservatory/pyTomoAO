@@ -11,6 +11,27 @@ class dmParameters:
     - Mirror heights and actuator spacing
     - Cross-coupling coefficients
     - Actuator counts and validity maps
+    - Registration of the actuators on the pupil (shift, rotation, magnification) and,
+      optionally, an explicit actuator layout instead of the square grid
+
+    Notes
+    -----
+    Registration convention, used by :meth:`pyTomoAO.dm_fitting.fitting.actuator_positions`.
+    Pupil coordinates are those of
+    :meth:`~pyTomoAO.reconstructor.tomographicReconstructor.grid_coordinates`: metres,
+    origin at the pupil centre, ``x`` along the columns and ``y`` along the rows of the
+    reconstruction grid. A nominal actuator position ``a`` (centred) is placed at
+
+    .. math::
+
+        \\mathbf{a}' = R(\\theta)\\, M\\, \\mathbf{a} + p\\, \\mathbf{s},
+
+    i.e. **scale, then rotate (both about the pupil centre), then shift**, with
+    ``M = diag(mx, my)`` (:attr:`dmMagnification`), ``R`` the counter-clockwise rotation by
+    :attr:`dmRotation` (as for ``wfsLensletsRotation``), ``s`` = :attr:`dmShift` and ``p``
+    the actuator pitch. A positive shift moves the actuators (the DM as seen on the pupil)
+    towards ``+x``/``+y``; note that this is the opposite of the sign of
+    ``wfsLensletsOffset``, which moves the lenslets towards ``-x``/``-y``.
     """
 
     def __init__(self, config: dict):
@@ -19,7 +40,8 @@ class dmParameters:
 
         Args:
             config: Dictionary containing "dm_parameters" key with subkeys:
-                    dmHeights, dmPitch, dmCrossCoupling, nActuators, validActuators
+                    dmHeights, dmPitch, dmCrossCoupling, nActuators, validActuators, and
+                    optionally dmShift, dmRotation, dmMagnification, actuatorCoordinates
         """
         self._config = config["dm_parameters"]
         self._initialize_properties()
@@ -32,6 +54,10 @@ class dmParameters:
         self.dmCrossCoupling = params["dmCrossCoupling"]
         self.nActuators = params["nActuators"]
         self.validActuators_list = params["validActuators"]
+        self.dmShift = params.get("dmShift")
+        self.dmRotation = params.get("dmRotation")
+        self.dmMagnification = params.get("dmMagnification")
+        self.actuatorCoordinates = params.get("actuatorCoordinates")
 
     # === Core Mirror Properties ===
     @property
@@ -129,6 +155,123 @@ class dmParameters:
 
         return padded
 
+    # === Registration on the pupil ===
+    @property
+    def dmShift(self) -> np.ndarray:
+        """Shift ``[x, y]`` of the actuators on the pupil, in actuator pitches. Default 0.
+
+        A positive value moves the actuators towards ``+x``/``+y``. The pitch is the
+        spacing of the square grid as placed on the reconstruction grid (so it includes the
+        fitting's ``stretch_factor`` but not :attr:`dmMagnification`), or ``dmPitch[0]``
+        metres when :attr:`actuatorCoordinates` is given. Applied last, in the pupil frame.
+        """
+        return self._dmShift
+
+    @dmShift.setter
+    def dmShift(self, value):
+        if value is None:
+            value = [0.0, 0.0]
+        try:
+            arr = np.array(value, dtype=float)
+        except (TypeError, ValueError):
+            raise ValueError("dmShift must be numeric") from None
+        if arr.shape != (2,):
+            raise ValueError(f"dmShift must be [x, y], got shape {arr.shape}")
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("dmShift must be finite")
+        self._dmShift = arr
+
+    @property
+    def dmRotation(self) -> float:
+        """Rotation of the actuators about the pupil centre, in radians. Default 0.
+
+        Counter-clockwise in the pupil frame (``x' = x cos - y sin``, ``y' = x sin + y
+        cos``), the same sense as ``wfsLensletsRotation``. Applied after
+        :attr:`dmMagnification` and before :attr:`dmShift`.
+        """
+        return self._dmRotation
+
+    @dmRotation.setter
+    def dmRotation(self, value):
+        if value is None:
+            value = 0.0
+        if not isinstance(value, Number) or isinstance(value, bool):
+            raise TypeError("dmRotation must be numeric")
+        if not np.isfinite(value):
+            raise ValueError("dmRotation must be finite")
+        self._dmRotation = float(value)
+
+    @property
+    def dmMagnification(self) -> np.ndarray:
+        """Magnification ``[mx, my]`` of the actuator layout about the pupil centre. Default 1.
+
+        Scales the actuator *positions* along the DM's own ``x`` and ``y`` axes (before
+        :attr:`dmRotation`); the influence-function width is not changed. The setter
+        accepts a scalar (isotropic) or ``[mx, my]``; the getter returns ``[mx, my]``.
+        """
+        return self._dmMagnification
+
+    @dmMagnification.setter
+    def dmMagnification(self, value):
+        if value is None:
+            value = 1.0
+        try:
+            arr = np.array(value, dtype=float)
+        except (TypeError, ValueError):
+            raise ValueError("dmMagnification must be numeric") from None
+        if arr.ndim == 0:
+            arr = np.array([arr, arr], dtype=float)
+        if arr.shape != (2,):
+            raise ValueError(f"dmMagnification must be a scalar or [mx, my], got {arr.shape}")
+        if not np.all(np.isfinite(arr)) or np.any(arr <= 0):
+            raise ValueError("dmMagnification must be finite and positive")
+        self._dmMagnification = arr
+
+    @property
+    def actuatorCoordinates(self):
+        """Explicit actuator positions ``[[x...], [y...]]`` in metres on the pupil, or None.
+
+        Shape ``(2, nAct)``, in the pupil frame of the reconstruction grid (see the class
+        notes). When set, the fitting places one influence function per column, in this
+        order, instead of using the square grid of :attr:`validActuators` -- e.g. for a
+        mirror whose actuators lie on rings. The registration parameters still apply.
+        ``validActuators`` is still required by the configuration, and is still what the
+        interaction-matrix reconstructor and
+        :meth:`~pyTomoAO.reconstructor.tomographicReconstructor.visualize_commands` use.
+        """
+        return self._actuatorCoordinates
+
+    @actuatorCoordinates.setter
+    def actuatorCoordinates(self, value):
+        if value is None:
+            self._actuatorCoordinates = None
+            return
+        try:
+            arr = np.array(value, dtype=float)
+        except (TypeError, ValueError):
+            raise ValueError("actuatorCoordinates must be numeric") from None
+        if arr.ndim != 2 or arr.shape[0] != 2 or arr.shape[1] == 0:
+            raise ValueError(
+                f"actuatorCoordinates must have shape (2, nAct) with nAct > 0, got {arr.shape}"
+            )
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("actuatorCoordinates must be finite")
+        self._actuatorCoordinates = arr
+
+    @property
+    def hasRegistration(self) -> bool:
+        """Whether any of shift, rotation or magnification differs from the identity."""
+        return bool(
+            np.any(self.dmShift != 0) or self.dmRotation != 0 or np.any(self.dmMagnification != 1)
+        )
+
+    @property
+    def nActuatorsFitted(self) -> int:
+        """Number of influence functions the fitting builds (length of the command vector)."""
+        if self.actuatorCoordinates is not None:
+            return int(self.actuatorCoordinates.shape[1])
+        return int(np.sum(self.validActuators))
+
     # === Helper Methods ===
     def _convert_to_array(self, value, name: str, dtype):
         """Safe conversion to numpy array with validation"""
@@ -152,6 +295,11 @@ class dmParameters:
         valid_support = np.sum(self.validActuatorsSupport)
         total_support = np.prod(self.validActuatorsSupport.shape)
 
+        if self.actuatorCoordinates is None:
+            layout = "square grid (validActuators)"
+        else:
+            layout = f"explicit coordinates ({self.actuatorCoordinates.shape[1]} actuators)"
+
         return (
             "Deformable Mirror Parameters:\n"
             f"  - Actuator Grid: {self.nActuators} (Total: {np.prod(self.nActuators)} actuators)\n"
@@ -164,6 +312,10 @@ class dmParameters:
             f"({valid_actuators / total_actuators:.1%})\n"
             f"  - Valid Support Actuators: {valid_support}/{total_support} "
             f"({valid_support / total_support:.1%})\n"
+            f"  - Actuator Layout: {layout}\n"
+            f"  - Registration: shift {self.dmShift} pitch, "
+            f"rotation {np.rad2deg(self.dmRotation):.4f} deg, "
+            f"magnification {self.dmMagnification}\n"
             # f"  - Actuator Map Preview:\n{self._format_actuator_preview()}"
         )
 

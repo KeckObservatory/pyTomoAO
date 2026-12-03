@@ -217,7 +217,34 @@ expressed once that support lands; today a single entry is expected.
 
 `validActuators` (2D list of 0/1)
 : Which actuators are controlled. The count of ones determines the length of the command
-  vector produced by the fitting step.
+  vector produced by the fitting step (unless `actuatorCoordinates` is given).
+
+`dmShift` (`[x, y]` list of float, actuator pitches, optional)
+: Shift of the actuators on the pupil, applied in the fitting step. Defaults to `[0, 0]`.
+  A positive value moves the actuators (the DM as seen on the pupil) towards +x/+y — the
+  opposite sign to `wfsLensletsOffset`, which moves the lenslets towards −x/−y. The pitch is
+  the spacing of the square grid as placed on the reconstruction grid (it includes the
+  fitting's `stretch_factor`), or `dmPitch[0]` with `actuatorCoordinates`.
+
+`dmRotation` (float, radians, optional)
+: Rotation of the actuators about the pupil centre, counter-clockwise as for
+  `wfsLensletsRotation`. Defaults to 0.
+
+`dmMagnification` (float or `[mx, my]`, optional)
+: Scale of the actuator positions about the pupil centre, along the DM's own axes (before
+  the rotation). Defaults to 1. The influence-function width is not scaled.
+
+`actuatorCoordinates` (2 × `nAct` list of float, metres, optional)
+: Explicit actuator positions `[[x...], [y...]]` on the pupil, in the frame of
+  `tomographicReconstructor.grid_coordinates()` (origin at the pupil centre, x along the
+  columns). When given, the fitting places one influence function per column, in this
+  order, instead of using the square `validActuators` grid — for a mirror whose actuators
+  lie on rings, such as an adaptive secondary. `validActuators` is still required, and is
+  still what the interaction-matrix reconstructor uses for its grid.
+
+The registration is applied as **scale, rotate, shift**, like the WFS registration; with
+all defaults the influence functions are bit-identical to earlier releases. See
+{doc}`fitting` for details.
 
 ```yaml
 dm_parameters:
@@ -228,6 +255,10 @@ dm_parameters:
   validActuators:
     - [0,0,0,0,0,0,0,1,1,1,1,1,1,1,0,0,0,0,0,0,0]
     # ... 21 rows of 21 entries
+  dmShift: [0.0, 0.0]        # actuator pitches, optional
+  dmRotation: 0.0            # radians, optional
+  dmMagnification: 1.0       # or [mx, my], optional
+  # actuatorCoordinates:     # optional, metres: [[x...], [y...]]
 ```
 
 ## `tomography_parameters`
