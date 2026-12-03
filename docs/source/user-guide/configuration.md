@@ -134,11 +134,19 @@ The Shack–Hartmann geometry, shared by all guide stars.
 
 `wfsLensletsRotation` (list of float, radians, optional)
 : Per-WFS clocking of the lenslet array relative to the pupil. Defaults to zeros. Must have
-  `nLGS` entries.
+  `nLGS` entries. Positive angles turn the lenslet grid counter-clockwise about the pupil
+  centre, with `x` along the columns of `validLLMap` and `y` along its rows (i.e. as shown
+  with `origin="lower"`): `x' = x cos θ − y sin θ`, `y' = x sin θ + y cos θ`.
 
-`wfsLensletsOffset` (2 × `nLGS` list of float, normalised, optional)
-: Per-WFS lateral misregistration as a fraction of the pupil, given as `[[x...], [y...]]`.
-  Defaults to zeros.
+`wfsLensletsOffset` (2 × `nLGS` list of float, fraction of `DSupport`, optional)
+: Per-WFS lateral misregistration, given as `[[x...], [y...]]`. Defaults to zeros.
+  The unit is a fraction of `DSupport`, the diameter of the **padded** lenslet support
+  (`D × (nLenslet + 4) / nLenslet`), not of `D`: one subaperture is
+  `1 / (nLenslet + 4)`. For example the bundled `keck` configuration's `0.0095833` is
+  `0.23 / 24`, i.e. 0.23 subapertures. The WFS sample points are placed at
+  `p − offset × DSupport`, so a positive offset moves the lenslet grid, as projected on the
+  pupil, towards −x/−y (the pupil moves towards +x/+y on the lenslets). The offset is
+  applied after the rotation, in the pupil frame.
 
 :::{note}
 Some example configurations also carry an `nLGS` key inside `lgs_wfs_parameters`. It is

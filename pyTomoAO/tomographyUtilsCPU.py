@@ -172,19 +172,28 @@ def _rotateWFS(px, py, rotAngleInRadians):
 
 def _create_guide_star_grid(sampling, D, rotation_angle, offset_x, offset_y):
     """
-    Create a grid of guide star positions based on the specified parameters.
+    Pupil-plane positions of one WFS's phase sample points, with its registration applied.
 
     Parameters:
     -----------
         sampling (int): Number of samples in each dimension for the grid.
-        D (float): Diameter of the telescope, used to scale the grid.
-        rotation_angle (float): Angle to rotate the grid, in radians.
-        offset_x (float): Offset in the x-direction to apply to the grid.
-        offset_y (float): Offset in the y-direction to apply to the grid.
+        D (float): Diameter spanned by the grid. The kernels pass ``lgsWfsParams.DSupport``
+            (the padded lenslet support), not the telescope diameter.
+        rotation_angle (float): Counter-clockwise rotation of the grid about the pupil
+            centre, in radians (``x' = x cos - y sin``, ``y' = x sin + y cos``).
+        offset_x (float): Offset along x as a fraction of ``D`` (i.e. of ``DSupport``; one
+            subaperture is ``1 / validLLMapSupport.shape[0]``). The points are moved by
+            ``-offset_x * D``.
+        offset_y (float): Same along y.
 
     Returns:
     --------
-        tuple: Two 2D arrays representing the x and y coordinates of the guide stars.
+        tuple: Two 2D arrays representing the x and y coordinates of the guide stars, with
+        ``x`` along the columns and ``y`` along the rows, origin at the pupil centre.
+
+    Notes:
+    ------
+        The order is rotate (about the pupil centre), then shift (in the pupil frame).
     """
 
     # Create a grid of points in Cartesian coordinates
@@ -368,9 +377,9 @@ def _auto_correlation(tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, gr
     lgsWfsParams : object
         LGS WFS parameters:
 
-        - ``D`` (float): telescope diameter [m]
-        - ``wfsLensletsRotation`` (ndarray): lenslet rotations [rad]
-        - ``wfsLensletsOffset`` (ndarray): lenslet offsets [normalized]
+        - ``DSupport`` (float): diameter of the padded lenslet support [m]
+        - ``wfsLensletsRotation`` (ndarray): lenslet rotations [rad], counter-clockwise
+        - ``wfsLensletsOffset`` (ndarray): lenslet offsets [fraction of ``DSupport``]
 
     atmParams : object
         Atmospheric parameters:
@@ -513,9 +522,9 @@ def _cross_correlation(tomoParams, lgsWfsParams, atmParams, lgsAsterismParams, g
     lgsWfsParams : object
         LGS WFS parameters:
 
-        - ``D`` (float): telescope diameter [m]
-        - ``wfsLensletsRotation`` (ndarray): lenslet rotations [rad]
-        - ``wfsLensletsOffset`` (ndarray): lenslet offsets [normalized]
+        - ``DSupport`` (float): diameter of the padded lenslet support [m]
+        - ``wfsLensletsRotation`` (ndarray): lenslet rotations [rad], counter-clockwise
+        - ``wfsLensletsOffset`` (ndarray): lenslet offsets [fraction of ``DSupport``]
 
     atmParams : object
         Atmospheric parameters:

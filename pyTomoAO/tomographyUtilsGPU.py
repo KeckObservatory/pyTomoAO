@@ -377,7 +377,13 @@ def _covariance_matrix(*args, use_float32=False):
 
 
 def _create_guide_star_grid(sampling, D, rotation_angle, offset_x, offset_y, use_float32=False):
-    """GPU version of guide star grid creation"""
+    """GPU version of guide star grid creation.
+
+    Mirrors :func:`pyTomoAO.tomographyUtilsCPU._create_guide_star_grid`, including its
+    conventions: ``D`` is the support diameter ``DSupport``, the offsets are fractions of it
+    and move the points by ``-offset * D``, and the rotation is counter-clockwise about the
+    pupil centre and applied before the offset.
+    """
     # Set computation dtype
     dtype = cp.float32 if use_float32 else cp.float64
 

@@ -15,6 +15,25 @@ class lgsWfsParameters:
     - Lenslet array configuration
     - Field stop parameters
     - Valid actuator/lenslet maps
+    - Per-WFS registration of the lenslet array on the pupil (rotation, offset)
+
+    Notes
+    -----
+    Registration convention. Pupil coordinates are those of
+    :meth:`~pyTomoAO.reconstructor.tomographicReconstructor.grid_coordinates`: metres, origin
+    at the pupil centre (the centre of the padded lenslet support), ``x`` along the columns
+    of ``validLLMap`` and ``y`` along its rows. A phase sample point of WFS ``k`` at
+    ``p`` in its own (nominal, centred) lenslet frame is placed in the pupil at
+
+    .. math::
+
+        \\mathbf{p}_{pupil} = R(\\theta_k)\\, \\mathbf{p} - \\mathbf{o}_k\\, D_{Support},
+
+    i.e. **rotate, then shift**, where ``R`` is the counter-clockwise rotation by
+    :attr:`wfsLensletsRotation` (``x' = x cos - y sin``, ``y' = x sin + y cos``) about the
+    pupil centre and ``o_k`` the column of :attr:`wfsLensletsOffset`. The gradient stencil
+    travels with the points, so the slopes of WFS ``k`` are measured along its own rotated
+    lenslet axes.
     """
 
     def __init__(self, config: dict, lgsAsterism_params: lgsAsterismParameters):
@@ -23,7 +42,8 @@ class lgsWfsParameters:
 
         Args:
             config: Dictionary containing "lgs_wfs_parameters" key with subkeys:
-                    D, nLenslet, nPx, fieldStopSize, nLGS, validLLMap
+                    D, nLenslet, nPx, fieldStopSize, nLGS, validLLMap, and optionally
+                    wfsLensletsRotation, wfsLensletsOffset
         """
         self._config = config["lgs_wfs_parameters"]
         self._lgsAsterism_params = lgsAsterism_params
@@ -218,7 +238,13 @@ class lgsWfsParameters:
 
     @property
     def wfsLensletsRotation(self) -> np.ndarray:
-        """Rotation angles of WFS lenslets in radians"""
+        """Rotation of each WFS lenslet array on the pupil, in radians, shape ``(nLGS,)``.
+
+        Positive angles turn the lenslet grid counter-clockwise in the pupil frame (``x``
+        along the columns, ``y`` along the rows, i.e. as displayed with
+        ``origin="lower"``): ``x' = x cos - y sin``, ``y' = x sin + y cos``. The rotation
+        is about the pupil centre and is applied before the offset; see the class notes.
+        """
         return self._wfsLensletsRotation
 
     @wfsLensletsRotation.setter
@@ -236,7 +262,18 @@ class lgsWfsParameters:
 
     @property
     def wfsLensletsOffset(self) -> np.ndarray:
-        """Offsets of WFS lenslets in subapertures"""
+        """Lateral offset of each WFS lenslet array, shape ``(2, nLGS)`` as ``[[x...], [y...]]``.
+
+        Units: a **fraction of** :attr:`DSupport`, the diameter of the *padded* lenslet
+        support (``D * (nLenslet + 4) / nLenslet``), not of ``D`` and not subapertures. One
+        subaperture is therefore ``1 / validLLMapSupport.shape[0]`` (``1 / (nLenslet + 4)``);
+        multiply by ``validLLMapSupport.shape[0]`` to read the offset in subapertures.
+
+        Sign: the WFS sample points are placed at ``p - offset * DSupport``, so a positive
+        offset moves the lenslet grid as projected on the pupil towards ``-x`` / ``-y``
+        (equivalently, the pupil moves towards ``+x`` / ``+y`` on the lenslet array). The
+        offset is applied last, in the pupil frame, after the rotation.
+        """
         return self._wfsLensletsOffset
 
     @wfsLensletsOffset.setter
@@ -272,8 +309,11 @@ class lgsWfsParameters:
             f"  - Field Stop: {self.fieldStopSize:.2f} arcsec\n"
             f"  - Number of LGS: {self.nLGS}\n"
             f"  - WFS Lenslets Rotation: \n       {np.rad2deg(self.wfsLensletsRotation)} deg\n"
-            f"  - WFS Lenslets Offset: \n       {self.wfsLensletsOffset[0, :]}\n"
-            f"       {self.wfsLensletsOffset[1, :]} subap"
+            f"  - WFS Lenslets Offset (x, y; fraction of DSupport): \n"
+            f"       {self.wfsLensletsOffset[0, :]}\n"
+            f"       {self.wfsLensletsOffset[1, :]}\n"
+            f"       = {self.wfsLensletsOffset[0, :] * support_shape[0]}\n"
+            f"         {self.wfsLensletsOffset[1, :] * support_shape[0]} subap"
             "\nValidation Maps:"
             "\n  - Valid Lenslet Map:"
             f"\n    Valid Elements: {self.nValidSubap}/{ll_total} "
