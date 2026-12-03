@@ -50,6 +50,11 @@ to 2.1.0.
   `tomographicReconstructor.interaction_matrix_sensitivities()`.
 - User-guide page *Registration* covering the conventions of all the registration
   parameters and the fit workflow.
+- **`azimuthInDeg`** (`lgs_asterism`, optional): explicit LGS azimuths in degrees,
+  counter-clockwise from +x, one per LGS in WFS order, for asterisms that are not a regular
+  polygon starting on +x (e.g. MAOS's square on the diagonals, `[-135, 135, -45, 45]`).
+  Absent or `null`, the stars stay at `i * 360 / nLGS` and the directions are bit-identical
+  to 2.1.0.
 
 ### Changed
 

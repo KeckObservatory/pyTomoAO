@@ -201,3 +201,105 @@ class TestLgsAsterismParametersClass:
 
         assert formatted == expected
         logger.info("✅ Wavelength formatting test passed")
+
+
+class TestAzimuthInDeg:
+    """Explicit LGS azimuths (``lgs_asterism.azimuthInDeg``)."""
+
+    @staticmethod
+    def _config(**extra):
+        cfg = {
+            "lgs_asterism": {
+                "radiusAst": 7.6,
+                "LGSwavelength": 589e-9,
+                "baseLGSHeight": 90000,
+                "nLGS": 4,
+            }
+        }
+        cfg["lgs_asterism"].update(extra)
+        return cfg
+
+    @staticmethod
+    def _atm():
+        atm = Mock(spec=atmosphereParameters)
+        atm.airmass = 1.0
+        return atm
+
+    @staticmethod
+    def _legacy_directions(radius_arcsec, n):
+        """The 2.1.0 implementation, copied verbatim, as the bit-identity reference."""
+        base_radius = radius_arcsec * (math.pi / (180 * 3600))
+        azimuth_deg = np.zeros(n)
+        for i in range(n):
+            azimuth_deg[i] = i * 360 / n
+        return np.array([[base_radius, math.radians(angle)] for angle in azimuth_deg])
+
+    @pytest.mark.parametrize("n", [1, 3, 4, 6])
+    def test_default_is_bit_identical(self, n):
+        for extra in ({}, {"azimuthInDeg": None}):
+            p = lgsAsterismParameters(self._config(nLGS=n, **extra), self._atm())
+            assert p.azimuthInDeg is None
+            assert np.array_equal(p.LGSdirections, self._legacy_directions(7.6, n))
+
+    def test_explicit_azimuths(self):
+        az = [-135.0, 135.0, -45.0, 45.0]
+        p = lgsAsterismParameters(self._config(azimuthInDeg=az), self._atm())
+        assert np.array_equal(p.azimuthInDeg, az)
+        assert np.allclose(np.degrees(p.LGSdirections[:, 1]), az)
+        r = math.tan(7.6 * math.pi / (180 * 3600))
+        v = p.directionVectorLGS
+        assert np.allclose(v[0], r * np.cos(np.radians(az)))
+        assert np.allclose(v[1], r * np.sin(np.radians(az)))
+        # Counter-clockwise from +x: -135 deg is the (-x, -y) corner.
+        assert v[0, 0] < 0 and v[1, 0] < 0 and v[0, 3] > 0 and v[1, 3] > 0
+
+    def test_integer_and_numpy_input(self):
+        p = lgsAsterismParameters(self._config(azimuthInDeg=[0, 90, 180, 270]), self._atm())
+        assert p.azimuthInDeg.dtype == float
+        p.azimuthInDeg = np.array([10.0, 20.0, 30.0, 40.0])
+        assert np.allclose(np.degrees(p.LGSdirections[:, 1]), [10, 20, 30, 40])
+
+    def test_regular_polygon_given_explicitly_matches_default(self):
+        explicit = lgsAsterismParameters(self._config(azimuthInDeg=[0, 90, 180, 270]), self._atm())
+        default = lgsAsterismParameters(self._config(), self._atm())
+        assert np.array_equal(explicit.directionVectorLGS, default.directionVectorLGS)
+
+    @pytest.mark.parametrize(
+        ("bad", "error"),
+        [
+            ([0.0, 90.0, 180.0], ValueError),  # wrong length
+            ([0.0, 90.0, np.nan, 270.0], ValueError),
+            (["a", "b", "c", "d"], TypeError),
+            ([[0.0, 90.0], [180.0, 270.0]], TypeError),  # not 1-D
+        ],
+    )
+    def test_validation(self, bad, error):
+        with pytest.raises(error):
+            lgsAsterismParameters(self._config(azimuthInDeg=bad), self._atm())
+
+    def test_nlgs_change_invalidates_explicit_azimuths(self):
+        p = lgsAsterismParameters(self._config(azimuthInDeg=[0, 90, 180, 270]), self._atm())
+        p.nLGS = 3
+        with pytest.raises(ValueError, match="nLGS"):
+            _ = p.LGSdirections
+        p.azimuthInDeg = None
+        assert p.LGSdirections.shape == (3, 2)
+
+    def test_reconstructor_reads_the_yaml_key(self, tmp_path):
+        """End to end: the key in a YAML file reaches the covariance geometry."""
+        import yaml
+
+        from pyTomoAO import example_config
+        from pyTomoAO.reconstructor import tomographicReconstructor
+
+        with open(example_config("kapa")) as f:
+            cfg = yaml.safe_load(f)
+        az = [-135.0, 135.0, -45.0, 45.0]
+        cfg["lgs_asterism"]["azimuthInDeg"] = az
+        path = tmp_path / "kapa_az.yaml"
+        path.write_text(yaml.safe_dump(cfg))
+        rec = tomographicReconstructor(str(path), force_cpu=True)
+        r = math.tan(rec.lgsAsterismParams.radiusAst * math.pi / (180 * 3600))
+        v = rec.lgsAsterismParams.directionVectorLGS
+        assert np.allclose(v[0], r * np.cos(np.radians(az)))
+        assert np.allclose(v[1], r * np.sin(np.radians(az)))

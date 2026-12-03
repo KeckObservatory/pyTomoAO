@@ -84,8 +84,9 @@ atmosphere_parameters:
 
 ## `lgs_asterism`
 
-Guide star geometry. The asterism is a regular polygon: `nLGS` stars are placed at equal
-azimuth spacing on a circle of radius `radiusAst`.
+Guide star geometry. The stars lie on a circle of radius `radiusAst`. By default the
+asterism is a regular polygon: `nLGS` stars at azimuths `i × 360 / nLGS` degrees
+(`i = 0 … nLGS−1`), the first on the +x axis. `azimuthInDeg` places them explicitly.
 
 `nLGS` (int)
 : Number of guide stars. This is the authoritative count — the WFS section inherits it.
@@ -101,12 +102,21 @@ azimuth spacing on a circle of radius `radiusAst`.
   used in the cone-effect calculation is `baseLGSHeight × airmass`. For natural guide stars,
   set this to a very large value so the cone approaches a cylinder.
 
+`azimuthInDeg` (list of float, degrees, optional)
+: One azimuth per guide star, in WFS order, measured counter-clockwise from the +x axis of
+  the pupil frame (towards +y). Use it when the asterism is not a regular polygon starting
+  on +x, e.g. a square rotated by 45° (`[-135, 135, -45, 45]` puts the stars on the
+  diagonals, in the order of a simulator that lists them that way). It must have `nLGS`
+  entries; omitted or `null`, the regular polygon above is used and the directions are
+  unchanged from earlier releases.
+
 ```yaml
 lgs_asterism:
   radiusAst: 7.6            # arcsec
   LGSwavelength: 5.89e-7
   baseLGSHeight: 90000.0    # m
   nLGS: 4
+  # azimuthInDeg: [-135, 135, -45, 45]   # optional, degrees CCW from +x
 ```
 
 ## `lgs_wfs_parameters`

@@ -24,6 +24,8 @@ class lgsAsterismParameters:
         self.LGSwavelength = params["LGSwavelength"]
         self.baseLGSHeight = params["baseLGSHeight"]
         self.nLGS = params["nLGS"]
+        # Optional: explicit azimuths; absent or None keeps the regular polygon.
+        self.azimuthInDeg = params.get("azimuthInDeg")
 
     @property
     def radiusAst(self) -> float:
@@ -78,6 +80,30 @@ class lgsAsterismParameters:
         self._nLGS = value
 
     @property
+    def azimuthInDeg(self):
+        """Explicit LGS azimuths in degrees, or ``None`` for the regular polygon.
+
+        Azimuths are measured counter-clockwise from the +x axis of the pupil frame
+        (towards +y), one per LGS in WFS order. ``None`` (the default, and the value when the
+        YAML key is absent) places the stars at ``i * 360 / nLGS`` degrees, as before.
+        """
+        return self._azimuthInDeg
+
+    @azimuthInDeg.setter
+    def azimuthInDeg(self, value):
+        if value is None:
+            self._azimuthInDeg = None
+            return
+        values = np.atleast_1d(np.asarray(value))
+        if values.ndim != 1 or values.dtype.kind not in "iuf":
+            raise TypeError("azimuthInDeg must be a list of numbers (degrees)")
+        if not np.all(np.isfinite(values)):
+            raise ValueError("azimuthInDeg must be finite")
+        if values.size != self.nLGS:
+            raise ValueError(f"azimuthInDeg has {values.size} values; expected nLGS = {self.nLGS}")
+        self._azimuthInDeg = values.astype(float)
+
+    @property
     def LGSheight(self) -> float:
         return self.baseLGSHeight * self._atm_params.airmass
 
@@ -87,20 +113,32 @@ class lgsAsterismParameters:
         Compute LGS asterism directions in polar coordinates (radians).
 
         Returns:
-            np.ndarray: Array of shape (4, 2) containing [radius, azimuth] pairs
-                        for four LGS positions in a square pattern:
-                        - Radius: sqrt(2)*radiusAst (converted to radians)
-                        - Azimuth: 45° spaced angles starting from 225°
+            np.ndarray: Array of shape (nLGS, 2) containing [radius, azimuth] pairs:
+                        - Radius: radiusAst (converted to radians)
+                        - Azimuth: ``azimuthInDeg`` if set, otherwise ``i * 360 / nLGS``
+                          degrees (a regular polygon starting on the +x axis), converted
+                          to radians, counter-clockwise from +x.
+
+        Raises:
+            ValueError: If ``azimuthInDeg`` is set and no longer has ``nLGS`` values
+                (``nLGS`` changed after it was set).
         """
         arcsec_to_rad = math.pi / (180 * 3600)  # 1 arcsec in radians
 
         # Calculate base radius in radians
         base_radius = self.radiusAst * arcsec_to_rad
 
-        # Define azimuth angles in degrees (225°, 135°, 315°, 45°)
-        azimuth_deg = np.zeros(self.nLGS)
-        for i in range(self.nLGS):
-            azimuth_deg[i] = i * 360 / self.nLGS
+        if self._azimuthInDeg is not None:
+            if self._azimuthInDeg.size != self.nLGS:
+                raise ValueError(
+                    f"azimuthInDeg has {self._azimuthInDeg.size} values but nLGS is {self.nLGS}"
+                )
+            azimuth_deg = self._azimuthInDeg
+        else:
+            # Regular polygon: i * 360 / nLGS degrees
+            azimuth_deg = np.zeros(self.nLGS)
+            for i in range(self.nLGS):
+                azimuth_deg[i] = i * 360 / self.nLGS
 
         return np.array([[base_radius, math.radians(angle)] for angle in azimuth_deg])
 
